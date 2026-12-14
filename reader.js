@@ -129,6 +129,7 @@ export function close() {
   $('book').replaceChildren();
   $('page').value = 1;
   $('total').textContent = 0;
+  for (const node of [container, $('comic')]) node.classList.remove('zoomed');
   setStatus('');
   toggleBars(false);
 }
@@ -248,10 +249,31 @@ function attach(target) {
     const top = target.scrollTop;
     const applied = engine.zoom(ratio);
     if (book) return;
+    // chỉ cho kéo ngang khi trang thực sự rộng hơn màn hình
+    target.classList.toggle('zoomed', target.scrollWidth > target.clientWidth * 1.02);
     target.scrollLeft = (left + x) * applied - x;
     target.scrollTop = (top + y) * applied - y;
   });
   target.addEventListener('touchcancel', reset);
+
+  // Đang phóng to: vuốt chủ yếu theo chiều dọc thì giữ nguyên vị trí ngang
+  if (book) return;
+  let drag = null;
+  target.addEventListener('touchstart', (e) => {
+    drag = e.touches.length === 1 && target.classList.contains('zoomed')
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, left: target.scrollLeft, vertical: null }
+      : null;
+  }, { passive: true });
+  target.addEventListener('touchmove', (e) => {
+    if (!drag || drag.vertical !== null || e.touches.length !== 1) return;
+    const dx = Math.abs(e.touches[0].clientX - drag.x);
+    const dy = Math.abs(e.touches[0].clientY - drag.y);
+    // phải vuốt ngang rõ ràng mới tính là kéo ngang
+    if (dx + dy > 6) drag.vertical = dx < dy * 1.5;
+  }, { passive: true });
+  target.addEventListener('scroll', () => {
+    if (drag?.vertical && target.scrollLeft !== drag.left) target.scrollLeft = drag.left;
+  }, { passive: true });
 }
 attach(container);
 attach($('comic'));

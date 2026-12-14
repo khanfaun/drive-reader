@@ -16,6 +16,7 @@ let localFile = null;
 const progress = load('progress', {});
 const pages = load('pages', {}); // { [chương]: { page, pages } }
 const library = load('library', []); // [{ id }]
+const trail = load('trail', {}); // { [thư mục]: thư mục mà người dùng đã bấm vào nó từ đó }
 
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -72,6 +73,12 @@ function folderCard(folder) {
     el('div', { className: 'cover' }, el('span', { textContent: folder.name.slice(0, 1).toUpperCase() })),
     el('div', { className: 'name', textContent: folder.name }));
   card.dataset.id = folder.id;
+  card.addEventListener('click', () => {
+    const [, kind, from] = location.hash.split('/');
+    if (kind === 'f') trail[folder.id] = from;
+    else delete trail[folder.id]; // bấm từ trang chủ
+    save('trail', trail);
+  });
   observer.observe(card);
   return card;
 }
@@ -98,7 +105,7 @@ function renderHome() {
   show('browse');
   document.title = 'Tủ truyện';
   $('heading').textContent = '';
-  $('back').hidden = true;
+  $('back').hidden = $('homeButton').hidden = true;
   $('filter').hidden = true;
   $('addForm').hidden = false;
   const recent = Object.entries(progress).sort((a, b) => b[1].time - a[1].time).slice(0, 8);
@@ -116,7 +123,7 @@ async function renderFolder(id, mine) {
   const heading = nameOf(id);
   document.title = heading;
   $('heading').textContent = ` › ${heading}`;
-  $('back').hidden = false;
+  $('back').hidden = $('homeButton').hidden = false;
   $('addForm').hidden = true;
   $('filter').hidden = false;
   $('filter').value = '';
@@ -269,8 +276,11 @@ $('filter').addEventListener('input', () => {
   for (const item of $('content').querySelectorAll('.card, .row')) item.hidden = !item.textContent.toLowerCase().includes(query);
 });
 $('back').onclick = () => {
-  const parent = meta[location.hash.split('/')[2]]?.parent;
-  location.hash = parent && meta[parent]?.name ? `#/f/${parent}` : '#/';
+  const id = location.hash.split('/')[2];
+  let parent = trail[id] ?? meta[id]?.parent;
+  // mất dấu thư mục cha: thư mục con thì vẫn quay về link tổng
+  if (!parent && library.length === 1 && library[0].id !== id) parent = library[0].id;
+  location.hash = parent ? `#/f/${parent}` : '#/';
 };
 $('refresh').onclick = () => { drive.clearCache(); route(); };
 $('prev').onclick = () => goChapter(-1);

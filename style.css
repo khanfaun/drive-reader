@@ -76,3 +76,9 @@ foliate-view { display: block; width: 100%; height: 100%; }
   #reader > header .zoom { display: none; }
   #chapterName { display: block; }
 }
+
+/* cảm ứng: ở cỡ vừa màn hình chỉ cuộn dọc, không cho trôi ngang */
+@media (pointer: coarse) {
+  #container, #comic { overflow-x: hidden; touch-action: pan-y; }
+  #container.zoomed, #comic.zoomed { overflow-x: auto; touch-action: pan-x pan-y; }
+}
