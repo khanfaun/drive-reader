@@ -11,7 +11,7 @@ export function kindOf(name) {
 
 const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
 
-export async function openComic(file, host, { page, report }) {
+export async function openComic(file, host, { page, offset, report }) {
   const { Archive } = await import(`${ARCHIVE}/libarchive.js`);
   Archive.init({
     // Worker khác domain phải bọc qua blob
@@ -33,7 +33,7 @@ export async function openComic(file, host, { page, report }) {
 
   const urls = images.map(({ file: f }) => URL.createObjectURL(f));
   const nodes = urls.map((src, i) => Object.assign(document.createElement('img'), { src, alt: `Trang ${i + 1}`, loading: 'lazy' }));
-  const list = strip(host, nodes, { page, report });
+  const list = strip(host, nodes, { page, offset, report });
   for (const node of nodes) node.addEventListener('load', () => {
     node.classList.add('loaded');
     list.settle();
@@ -48,7 +48,7 @@ export async function openComic(file, host, { page, report }) {
 }
 
 // PDF: mỗi trang là một canvas vừa đúng bề ngang màn hình, cuộn hoàn toàn bằng trình duyệt
-export async function openPdf(doc, host, { page, report }) {
+export async function openPdf(doc, host, { page, offset, report }) {
   const first = (await doc.getPage(1)).getViewport({ scale: 1 });
   const nodes = Array.from({ length: doc.numPages }, (_, i) => {
     const node = Object.assign(document.createElement('div'), { className: 'sheet' });
@@ -116,6 +116,7 @@ export async function openPdf(doc, host, { page, report }) {
 
   const list = strip(host, nodes, {
     page,
+    offset,
     report,
     resized: () => pump(),
     view(n) {
@@ -135,7 +136,7 @@ export async function openPdf(doc, host, { page, report }) {
 }
 
 // Dải trang cuộn dọc: nhớ trang, zoom
-function strip(host, nodes, { page, report, view = () => {}, resized = () => {} }) {
+function strip(host, nodes, { page, offset = 0, report, view = () => {}, resized = () => {} }) {
   // zoom đổi bề ngang của khối chứa trang, không đụng vào khung cuộn
   const sheets = Object.assign(document.createElement('div'), { className: 'pages' });
   sheets.append(...nodes);
@@ -144,13 +145,41 @@ function strip(host, nodes, { page, report, view = () => {}, resized = () => {} 
   let zoom = 1;
   let anchored = true; // giữ đúng trang cho tới khi người dùng chạm vào
 
-  const place = () => { host.scrollTop = current === 1 ? 0 : nodes[current - 1].offsetTop; };
+  // offset: đã cuộn tới đâu bên trong trang (tính theo chiều cao trang)
+  let within = offset;
+  const place = () => {
+    const node = nodes[current - 1];
+    host.scrollTop = current === 1 && !within ? 0 : node.offsetTop + within * node.offsetHeight;
+  };
+  const atEnd = () => host.scrollTop + host.clientHeight >= host.scrollHeight - 4;
+  // trang đang đọc là trang ở mép trên, nơi mắt đang nhìn tới
+  const locate = () => {
+    let low = 0;
+    let high = nodes.length - 1;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (nodes[mid].offsetTop <= host.scrollTop + 1) low = mid;
+      else high = mid - 1;
+    }
+    return low;
+  };
+  let saving = 0;
+  const remember = () => {
+    clearTimeout(saving);
+    saving = 0;
+    if (anchored) return;
+    const index = locate();
+    const node = nodes[index];
+    within = node.offsetHeight ? (host.scrollTop - node.offsetTop) / node.offsetHeight : 0;
+    report(index + 1, nodes.length, { offset: Math.round(within * 1000) / 1000, end: atEnd() });
+  };
   const goto = (n) => {
     current = Math.min(Math.max(1, n), nodes.length);
+    within = 0;
     anchored = true;
     place();
     view(current);
-    report(current, nodes.length);
+    report(current, nodes.length, { offset: 0, end: false });
   };
   const smallest = matchMedia('(pointer: coarse)').matches ? 1 : 0.5;
   const clamp = (value) => Math.min(4, Math.max(smallest, value));
@@ -202,10 +231,10 @@ function strip(host, nodes, { page, report, view = () => {}, resized = () => {} 
     host.scrollTop += after.top - frame.top + fy * after.height - y;
   };
   const animate = (from, to, done) => {
-    sheets.style.transform = `scale(${from})`;
+    sheets.style.transform = from;
     sheets.getBoundingClientRect(); // buộc trình duyệt ghi nhận điểm bắt đầu
     sheets.style.transition = 'transform .2s ease-out';
-    sheets.style.transform = `scale(${to})`;
+    sheets.style.transform = to;
     timer = setTimeout(done, 210);
   };
   const zoomAt = (factor, x = host.clientWidth / 2, y = host.clientHeight / 2) => {
@@ -214,44 +243,66 @@ function strip(host, nodes, { page, report, view = () => {}, resized = () => {} 
     resized();
     if (released < zoom - 0.001) {
       origin(x, y);
-      animate(released / zoom, 1, endPreview);
+      animate(`scale(${released / zoom})`, 'scale(1)', endPreview);
     }
   };
-  // Chạm đúp: phóng to quanh chỗ chạm, chạm đúp lần nữa thì về vừa màn hình
+  // Chạm đúp: phóng to quanh chỗ chạm, chạm đúp lần nữa thì đi ngược đúng đường cũ
+  let memo = null; // vị trí cuộn trước và sau lần phóng to
   const toggleZoom = (x, y) => {
     if (timer) return;
     anchored = false;
-    const factor = zoom > 1.01 ? 1 / zoom : 2.2;
-    origin(x, y);
-    animate(1, factor, () => {
-      apply(factor, x, y);
+    const zoomedIn = zoom > 1.01;
+    const index = locate();
+    const line = host.scrollTop + y;
+    const node = nodes.slice(index).reverse().find((item) => item.offsetTop <= line) ?? nodes[index];
+    const before = node.getBoundingClientRect();
+    if (!zoomedIn) {
+      const from = { left: host.scrollLeft, top: host.scrollTop };
+      apply(2.2, x, y);
+      memo = { from, left: host.scrollLeft, top: host.scrollTop };
+    } else {
+      // chưa kéo đi đâu thì trả về đúng vị trí cũ
+      const back = memo && Math.abs(host.scrollLeft - memo.left) < 3 && Math.abs(host.scrollTop - memo.top) < 3 ? memo.from : null;
+      apply(1 / zoom, x, y);
+      if (back) Object.assign(host, { scrollLeft: back.left, scrollTop: back.top });
+      memo = null;
+    }
+    const after = node.getBoundingClientRect();
+    if (!after.width) return resized();
+    const box = sheets.getBoundingClientRect();
+    const scale = before.width / after.width;
+    const moveX = before.left - box.left - scale * (after.left - box.left);
+    const moveY = before.top - box.top - scale * (after.top - box.top);
+    sheets.style.transformOrigin = '0 0';
+    animate(`translate(${moveX}px, ${moveY}px) scale(${scale})`, 'none', () => {
+      endPreview();
       resized();
+      remember();
     });
   };
   const release = () => { anchored = false; };
   const onScroll = () => {
     if (anchored) return;
-    const line = host.scrollTop + host.clientHeight / 2;
-    let low = 0;
-    let high = nodes.length - 1;
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      if (nodes[mid].offsetTop <= line) low = mid;
-      else high = mid - 1;
+    const index = locate();
+    if (index + 1 !== current) {
+      current = index + 1;
+      view(current);
     }
-    // chạm đáy thì tính là trang cuối
-    const next = host.scrollTop + host.clientHeight >= host.scrollHeight - 4 ? nodes.length : low + 1;
-    if (next === current) return;
-    current = next;
-    view(current);
-    report(current, nodes.length);
+    // lưu vị trí khi cuộn chậm lại, không ghi liên tục
+    if (!saving) saving = setTimeout(remember, 250);
   };
+  // thoát app / chuyển app khác thì lưu ngay
+  const flush = () => remember();
+  addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', flush);
   const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
   events.forEach((type) => host.addEventListener(type, release, { passive: true }));
   host.addEventListener('scroll', onScroll, { passive: true });
 
   setZoom(1);
-  goto(current);
+  place();
+  view(current);
+  report(current, nodes.length, { offset: within, end: false });
 
   return {
     goto,
@@ -267,6 +318,9 @@ function strip(host, nodes, { page, report, view = () => {}, resized = () => {} 
     preview,
     endPreview,
     destroy() {
+      if (saving) remember(); // đóng chương khi còn thay đổi chưa lưu
+      removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', flush);
       endPreview();
       events.forEach((type) => host.removeEventListener(type, release));
       host.removeEventListener('scroll', onScroll);

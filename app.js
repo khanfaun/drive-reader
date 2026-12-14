@@ -186,9 +186,13 @@ async function renderReader(parent, fileId, mine) {
     ? { name, data: localFile }
     : { name, url: drive.mediaUrl(fileId), headers: drive.resourceHeaders(fileId) };
   const saved = pages[fileId];
+  // đã đọc hết chương thì mở lại từ đầu
+  const finished = saved && (saved.end ?? saved.page >= saved.pages);
+  const resume = finished ? null : saved;
   await reader.open(source, {
-    page: saved && saved.page < saved.pages ? saved.page : 1,
-    location: saved && saved.page < saved.pages ? saved.cfi : undefined,
+    page: resume?.page ?? 1,
+    offset: resume?.offset ?? 0,
+    location: resume?.cfi,
     progress(page, total, extra) {
       if (isLocal) return;
       pages[fileId] = { page, pages: total, ...extra };

@@ -81,7 +81,7 @@ export function close() {
 }
 
 // source: { name, url, headers } hoặc { name, data }
-export async function open(source, { page = 1, location, progress, edge } = {}) {
+export async function open(source, { page = 1, offset = 0, location, progress, edge } = {}) {
   close();
   const id = session;
   const kind = kindOf(source.name);
@@ -109,8 +109,8 @@ export async function open(source, { page = 1, location, progress, edge } = {}) 
     let pending = null;
     let readyEngine = false;
     const gated = (...args) => { if (readyEngine) report(...args); else pending = args; };
-    const created = kind === 'pdf' ? await openPdf(input, $('comic'), { page, report: gated })
-      : kind === 'comic' ? await openComic(input, $('comic'), { page, report: gated })
+    const created = kind === 'pdf' ? await openPdf(input, $('comic'), { page, offset, report: gated })
+      : kind === 'comic' ? await openComic(input, $('comic'), { page, offset, report: gated })
       : await openBook(input, $('book'), { page, location, report: gated, attach, dark: isDarkTheme });
     if (id !== session) return created.destroy();
     engine = created;
