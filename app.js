@@ -178,7 +178,7 @@ async function renderReader(parent, fileId, mine) {
   const name = meta[fileId]?.name ?? 'truyen.pdf';
   const source = isLocal
     ? { name, data: localFile }
-    : { name, url: drive.mediaUrl(fileId), headers: drive.resourceHeaders(fileId) };
+    : { name, url: drive.mediaUrl(fileId), headers: drive.resourceHeaders(fileId), size: () => drive.sizeOf(fileId) };
   const saved = pages[fileId];
   // đã đọc hết chương thì mở lại từ đầu
   const finished = saved && (saved.end ?? saved.page >= saved.pages);
@@ -212,7 +212,7 @@ async function renderReader(parent, fileId, mine) {
 // Tải sẵn chương sau để chuyển chương không phải đợi
 function preloadNext() {
   const next = chapters[chapterIndex + 1];
-  if (next) reader.preload({ name: next.name, url: drive.mediaUrl(next.id), headers: drive.resourceHeaders(next.id) });
+  if (next) reader.preload({ name: next.name, url: drive.mediaUrl(next.id), headers: drive.resourceHeaders(next.id), size: () => drive.sizeOf(next.id) });
 }
 
 function setChapters(list, fileId) {

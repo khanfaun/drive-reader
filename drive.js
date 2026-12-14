@@ -43,6 +43,16 @@ async function request(path, params, ids) {
 
 export const getInfo = (id) => request(`/${id}`, { fields: 'id,name,mimeType' }, [id]);
 
+// Dung lượng hiện tại (byte); hỏi lại Drive phòng khi file đã được thay
+export async function sizeOf(id) {
+  try {
+    const { size } = await request(`/${id}`, { fields: 'size' }, [id]);
+    return Number(size) || 0;
+  } catch {
+    return meta[id]?.size ?? 0;
+  }
+}
+
 const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
 const cache = new Map();
 
@@ -68,7 +78,7 @@ async function fetchList(folderId) {
   do {
     const data = await request('', {
       q: `'${folderId}' in parents and trashed=false`,
-      fields: 'nextPageToken,files(id,name,mimeType,resourceKey,thumbnailLink,shortcutDetails)',
+      fields: 'nextPageToken,files(id,name,mimeType,resourceKey,thumbnailLink,shortcutDetails,size)',
       pageSize: '1000',
       includeItemsFromAllDrives: 'true',
       ...(pageToken && { pageToken }),
@@ -92,7 +102,7 @@ async function fetchList(folderId) {
       : item.mimeType?.startsWith('image/') ? result.images : null;
     if (!group) continue;
     group.push(item);
-    meta[item.id] = { ...meta[item.id], name: item.name, parent: folderId, resourceKey: item.resourceKey };
+    meta[item.id] = { ...meta[item.id], name: item.name, parent: folderId, resourceKey: item.resourceKey, size: target ? 0 : Number(file.size) || 0 };
   }
   Object.values(result).forEach((group) => group.sort((a, b) => collator.compare(a.name, b.name)));
   save('meta', meta);

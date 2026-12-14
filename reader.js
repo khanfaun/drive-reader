@@ -34,9 +34,47 @@ const toggleBars = (hide) => $('reader').classList.toggle('immersive', hide);
 const isDarkTheme = () => document.documentElement.dataset.theme === 'dark';
 
 // ---- PDF ----
+const BIG = 100 * 1048576; // file lớn hơn mức này thì không giữ cả file trong bộ nhớ
+
+// Chỉ xin Drive đúng đoạn đang cần, đứt thì thử lại
+function rangeSource(source, length, id) {
+  const transport = new pdfjs.PDFDataRangeTransport(length, null);
+  const controller = new AbortController();
+  transport.abort = () => controller.abort();
+  transport.requestDataRange = async (begin, end) => {
+    for (let attempt = 1; !controller.signal.aborted; attempt++) {
+      try {
+        const response = await fetch(source.url, {
+          headers: { ...source.headers, Range: `bytes=${begin}-${end - 1}` },
+          signal: controller.signal,
+        });
+        if (response.status !== 206) {
+          controller.abort(); // máy chủ gửi cả file: dừng ngay
+          throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+        }
+        transport.onDataRange(begin, new Uint8Array(await response.arrayBuffer()));
+        return;
+      } catch (error) {
+        if (attempt < 4 && !controller.signal.aborted) {
+          await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+          continue;
+        }
+        if (id === session) setStatus(`Không tải được trang: ${error.message}. Mở lại chương để thử lại.`);
+        return;
+      }
+    }
+  };
+  return { range: transport, disableAutoFetch: true, disableStream: true, rangeChunkSize: 1048576 };
+}
+
 async function loadPdf(source, id) {
+  const size = source.data ? 0 : await source.size?.();
+  const input = source.data ? { data: await source.data.arrayBuffer() }
+    : size > BIG ? rangeSource(source, size, id)
+    : { url: source.url, httpHeaders: source.headers };
+  if (id !== session) throw new Error('cancelled');
   const current = (task = pdfjs.getDocument({
-    ...(source.data ? { data: await source.data.arrayBuffer() } : { url: source.url, httpHeaders: source.headers }),
+    ...input,
     cMapUrl: `${CDN}/cmaps/`,
     cMapPacked: true,
     standardFontDataUrl: `${CDN}/standard_fonts/`,
@@ -79,9 +117,14 @@ function download(source, id) {
 
 // Giữ sẵn đúng một chương kế tiếp trong bộ nhớ
 let ahead = null; // { url, controller, file }
-export function preload(source) {
+export async function preload(source) {
   if (ahead?.url === source.url) return;
+  const before = session;
+  const size = await source.size?.();
+  if (before !== session || ahead?.url === source.url) return;
   ahead?.controller.abort();
+  ahead = null;
+  if (size > BIG) return; // chương sau quá lớn thì không tải sẵn
   const controller = new AbortController();
   const entry = { url: source.url, controller, loaded: 0, total: 0, watch: null };
   entry.file = fetchFile(source, controller.signal, (loaded, total) => {
@@ -122,6 +165,11 @@ export async function open(source, { id: fileId, page = 1, offset = 0, location,
   };
 
   setStatus('Đang tải...');
+  // mở chương khác thì bỏ bản tải sẵn, trả lại bộ nhớ
+  if (ahead && ahead.url !== source.url) {
+    ahead.controller.abort();
+    ahead = null;
+  }
   try {
     if (source.url && ahead?.url === source.url) {
       if (ahead.loaded) showProgress(ahead.loaded, ahead.total);
