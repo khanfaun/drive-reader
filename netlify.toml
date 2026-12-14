@@ -1,4 +1,4 @@
 # Web tinh: chep file vao dist de khop voi cau hinh tren Netlify
 [build]
-  command = "mkdir -p dist && cp index.html *.css *.js dist/"
+  command = "mkdir -p dist && cp index.html *.css *.js *.png manifest.webmanifest dist/"
   publish = "dist"
