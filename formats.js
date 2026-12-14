@@ -33,17 +33,122 @@ export async function openComic(file, host, { page, report }) {
 
   const urls = images.map(({ file: f }) => URL.createObjectURL(f));
   const nodes = urls.map((src, i) => Object.assign(document.createElement('img'), { src, alt: `Trang ${i + 1}`, loading: 'lazy' }));
-  host.replaceChildren(...nodes);
+  const list = strip(host, nodes, { page, report });
+  for (const node of nodes) node.addEventListener('load', () => {
+    node.classList.add('loaded');
+    list.settle();
+  });
+  return {
+    ...list,
+    destroy() {
+      list.destroy();
+      urls.forEach(URL.revokeObjectURL);
+    },
+  };
+}
 
+// PDF: mỗi trang là một canvas vừa đúng bề ngang màn hình, cuộn hoàn toàn bằng trình duyệt
+export async function openPdf(doc, host, { page, report }) {
+  const first = (await doc.getPage(1)).getViewport({ scale: 1 });
+  const nodes = Array.from({ length: doc.numPages }, (_, i) => {
+    const node = Object.assign(document.createElement('div'), { className: 'sheet' });
+    node.style.aspectRatio = `${first.width} / ${first.height}`;
+    node.setAttribute('aria-label', `Trang ${i + 1}`);
+    return node;
+  });
+  let current = 1;
+  let busy = false;
+  let closed = false;
+  const failed = new Set();
+  const targetWidth = (node) => Math.round(node.clientWidth * Math.min(devicePixelRatio || 1, 3));
+
+  async function draw(index) {
+    const node = nodes[index];
+    const pdfPage = await doc.getPage(index + 1);
+    if (closed) return;
+    const base = pdfPage.getViewport({ scale: 1 });
+    // chỉnh đúng tỉ lệ thật của trang; trang nằm phía trên thì bù lại vị trí cuộn
+    const before = node.offsetHeight;
+    const above = node.offsetTop + before <= host.scrollTop;
+    node.style.aspectRatio = `${base.width} / ${base.height}`;
+    if (above) host.scrollTop += node.offsetHeight - before;
+    list.settle();
+    const width = targetWidth(node);
+    // điện thoại ít RAM: giới hạn số điểm ảnh mỗi trang
+    const scale = Math.min(width / base.width, Math.sqrt(5_000_000 / (base.width * base.height)));
+    const viewport = pdfPage.getViewport({ scale });
+    const canvas = Object.assign(document.createElement('canvas'), { width: Math.floor(viewport.width), height: Math.floor(viewport.height) });
+    await pdfPage.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    if (closed) return;
+    node.replaceChildren(canvas);
+    node.dataset.width = width;
+    pdfPage.cleanup();
+  }
+
+  // Vẽ lần lượt: trang đang xem, rồi vài trang sau (vẽ sẵn) và một trang trước
+  async function pump() {
+    if (busy || closed) return;
+    const wanted = [0, 1, 2, 3, -1].map((d) => current - 1 + d).filter((i) => nodes[i]);
+    const next = wanted.find((i) => !failed.has(i) && Number(nodes[i].dataset.width ?? 0) !== targetWidth(nodes[i]));
+    if (next === undefined) return;
+    busy = true;
+    try {
+      await draw(next);
+    } catch (error) {
+      failed.add(next);
+      if (!closed) console.warn(error);
+    }
+    busy = false;
+    pump();
+  }
+
+  // trả bộ nhớ của các trang đã đi xa
+  function release() {
+    nodes.forEach((node, i) => {
+      if (Math.abs(i - (current - 1)) <= 5 || !node.firstChild) return;
+      node.firstChild.width = 0;
+      node.replaceChildren();
+      delete node.dataset.width;
+    });
+  }
+
+  const list = strip(host, nodes, {
+    page,
+    report,
+    view(n) {
+      current = n;
+      release();
+      pump();
+    },
+  });
+  return {
+    ...list,
+    zoom(factor) {
+      const applied = list.zoom(factor);
+      pump(); // vẽ lại cho nét ở cỡ mới
+      return applied;
+    },
+    destroy() {
+      closed = true;
+      list.destroy();
+      doc.destroy();
+    },
+  };
+}
+
+// Dải trang cuộn dọc: nhớ trang, zoom
+function strip(host, nodes, { page, report, view = () => {} }) {
+  host.replaceChildren(...nodes);
   let current = Math.min(Math.max(1, page), nodes.length);
   let zoom = 1;
-  let anchored = true; // giữ đúng trang trong lúc ảnh phía trên còn đang tải
+  let anchored = true; // giữ đúng trang cho tới khi người dùng chạm vào
 
-  const place = () => { host.scrollTop = nodes[current - 1].offsetTop; };
+  const place = () => { host.scrollTop = current === 1 ? 0 : nodes[current - 1].offsetTop; };
   const goto = (n) => {
     current = Math.min(Math.max(1, n), nodes.length);
     anchored = true;
     place();
+    view(current);
     report(current, nodes.length);
   };
   const smallest = matchMedia('(pointer: coarse)').matches ? 1 : 0.5;
@@ -51,20 +156,9 @@ export async function openComic(file, host, { page, report }) {
     const before = zoom;
     zoom = Math.min(4, Math.max(smallest, value));
     host.style.setProperty('--zoom', zoom);
+    host.classList.toggle('zoomed', zoom > 1.01);
     return zoom / before;
   };
-
-  for (const node of nodes) node.addEventListener('load', () => {
-    node.classList.add('loaded');
-    // trang ngang (hai trang ghép) rộng hơn để cao bằng trang dọc
-    const ratio = node.naturalWidth / node.naturalHeight;
-    if (ratio > 1 && matchMedia('(pointer: coarse)').matches) node.style.setProperty('--wide', ratio / 0.7);
-    if (anchored) {
-      place();
-      host.scrollLeft = (host.scrollWidth - host.clientWidth) / 2;
-    }
-    host.dispatchEvent(new Event('scroll')); // tính lại có cần kéo ngang không
-  });
   const release = () => { anchored = false; };
   const onScroll = () => {
     if (anchored) return;
@@ -78,7 +172,10 @@ export async function openComic(file, host, { page, report }) {
     }
     // chạm đáy thì tính là trang cuối
     const next = host.scrollTop + host.clientHeight >= host.scrollHeight - 4 ? nodes.length : low + 1;
-    if (next !== current) report((current = next), nodes.length);
+    if (next === current) return;
+    current = next;
+    view(current);
+    report(current, nodes.length);
   };
   const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
   events.forEach((type) => host.addEventListener(type, release, { passive: true }));
@@ -89,6 +186,7 @@ export async function openComic(file, host, { page, report }) {
 
   return {
     goto,
+    settle: () => { if (anchored) place(); },
     turn: (step) => {
       const next = current + step;
       if (next < 1 || next > nodes.length) return false;
@@ -103,7 +201,7 @@ export async function openComic(file, host, { page, report }) {
       events.forEach((type) => host.removeEventListener(type, release));
       host.removeEventListener('scroll', onScroll);
       host.replaceChildren();
-      urls.forEach(URL.revokeObjectURL);
+      host.classList.remove('zoomed');
     },
   };
 }

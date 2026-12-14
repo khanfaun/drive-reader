@@ -45,11 +45,6 @@ body.reading { overflow: hidden; overscroll-behavior: none; }
 #page { width: 58px; padding: 6px; text-align: center; }
 #chapters { flex: 0 1 170px; min-width: 0; }
 #stage { position: absolute; inset: 0; }
-#container { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
-#viewer { transform-origin: center top; }
-/* chừa chỗ để thanh công cụ không che đầu và cuối chương */
-.pdfViewer { padding: 60px 0 130px; }
-.pdfViewer .page { margin: 0 auto; }
 #status { position: absolute; top: 45%; left: 16px; right: 16px; text-align: center; pointer-events: none; }
 #status:empty { display: none; }
 
@@ -64,7 +59,10 @@ dialog input { width: 100%; background: #fff; color: #000; }
 menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; }
 
 #comic { position: absolute; inset: 0; overflow: auto; container-type: inline-size; display: grid; grid-template-columns: minmax(100%, max-content); grid-auto-rows: max-content; justify-items: center; align-content: safe center; overscroll-behavior: contain; touch-action: pan-x pan-y; padding: 60px 0 80px; --zoom: 1; }
-#comic img { display: block; width: calc(min(100cqw, 900px) * var(--zoom) * var(--wide, 1)); max-width: none; min-height: 60vh; object-fit: contain; }
+#comic img, #comic .sheet { display: block; width: calc(min(100cqw, 900px) * var(--zoom)); max-width: none; }
+#comic img { min-height: 60vh; object-fit: contain; }
+#comic .sheet { background: #fff; overflow: hidden; }
+#comic canvas { display: block; width: 100%; height: 100%; }
 #comic img.loaded { min-height: 0; }
 #book { position: absolute; inset: 60px 0 68px; background: var(--bar); }
 #reader.immersive #book { inset: 0; }
@@ -77,12 +75,8 @@ foliate-view { display: block; width: 100%; height: 100%; }
   #chapterName { display: block; }
 }
 
-/* cảm ứng: ở cỡ vừa màn hình chỉ cuộn dọc, không cho trôi ngang */
+/* cảm ứng: vừa màn hình thì chỉ cuộn dọc; phóng to mới kéo ngang được */
 @media (pointer: coarse) {
-  #container, #comic { overflow-x: hidden; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
-  #container.zoomed, #comic.zoomed { overflow-x: auto; touch-action: none; }
+  #comic { overflow-x: hidden; touch-action: pan-y; }
+  #comic.zoomed { overflow-x: auto; touch-action: pan-x pan-y; }
 }
-
-/* mọi trang nằm giữa màn hình: ngang theo trang rộng nhất, dọc khi nội dung thấp hơn màn hình */
-#viewer.pdfViewer { width: max-content; min-width: 100%; min-height: 100%; display: flex; flex-direction: column; justify-content: center; }
-#viewer.pdfViewer .page { flex: none; }
