@@ -165,7 +165,7 @@ export async function openPdf(loading, host, { page, offset, report, id, snapsho
   }
 
   const jpeg = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-  // Lưu ảnh trang đang đọc và trang kế
+  // Lưu ảnh trang đang đọc và 2 trang kế
   const snap = later(async () => {
     if (!saver || busy || closed || !doc) return;
     const at = current;

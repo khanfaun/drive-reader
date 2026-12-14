@@ -1,12 +1,13 @@
-// Ảnh trang đang đọc và trang kế, lưu trên máy để mở lại là thấy ngay
+// Ảnh trang đang đọc và 2 trang kế, lưu trên máy để mở lại là thấy ngay
 import { load, save } from './drive.js';
 
 const CHAPTERS = 5; // chỉ giữ vài chương gần nhất cho đỡ tốn bộ nhớ
 const key = (id, name) => `/_snap/${id}/${name}`;
 const store = () => caches.open('snapshots');
 
-// Chỉ lưu trang đang đọc và trang ngay sau nó
-export const around = (page, total) => [page, page + 1].filter((n) => n >= 1 && n <= total);
+// Chỉ lưu trang đang đọc và 2 trang sau nó
+const span = (page) => [page, page + 1, page + 2];
+export const around = (page, total) => span(page).filter((n) => n >= 1 && n <= total);
 
 async function remove(cache, id, keep = () => false) {
   for (const request of await cache.keys()) {
@@ -37,7 +38,7 @@ export async function writer(id) {
       info: (data) => cache.put(key(id, 'info'), Response.json(data)),
       // bỏ các trang đã đi xa
       async prune(page) {
-        const keep = [page, page + 1];
+        const keep = span(page);
         await remove(cache, id, (name) => name === 'info' || keep.includes(Number(name)));
         for (const n of have) if (!keep.includes(n)) have.delete(n);
       },
