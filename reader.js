@@ -166,9 +166,8 @@ function attach(target) {
   });
   // sách chữ: chụm để đổi cỡ chữ. PDF và truyện ảnh: phóng quanh điểm giữa hai ngón
   const book = target.nodeType === Node.DOCUMENT_NODE;
-  const zoomed = () => target;
   const reset = () => {
-    if (!book) zoomed().style.transform = zoomed().style.transformOrigin = '';
+    engine?.endPreview?.();
     pinch = null;
     target.removeEventListener('touchmove', move);
   };
@@ -177,7 +176,7 @@ function attach(target) {
     e.preventDefault();
     pinch.ratio = distance(e.touches) / pinch.start;
     // xem trước ngay dưới ngón tay, render lại khi thả
-    if (!book) zoomed().style.transform = `scale(${pinch.ratio})`;
+    engine?.preview?.(pinch.ratio, pinch.x, pinch.y);
   };
   target.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 2) return;
@@ -190,21 +189,17 @@ function attach(target) {
       x: (a.clientX + b.clientX) / 2 - box.left,
       y: (a.clientY + b.clientY) / 2 - box.top,
     };
-    if (!book) zoomed().style.transformOrigin = `${pinch.x}px ${pinch.y}px`;
   }, { passive: true });
   target.addEventListener('touchend', (e) => {
     if (!pinch || e.touches.length) return;
     const { ratio, x, y } = pinch;
     reset();
-    if (!engine) return;
-    const left = target.scrollLeft;
-    const top = target.scrollTop;
-    const applied = engine.zoom(ratio);
-    if (book) return;
+    engine?.zoom(ratio, x, y);
   });
   target.addEventListener('touchcancel', reset);
 }
 attach($('comic'));
+document.addEventListener('gesturestart', (e) => { if (!$('reader').hidden) e.preventDefault(); });
 
 $('page').addEventListener('change', () => engine?.goto(Number($('page').value)));
 $('zoomIn').onclick = () => engine?.zoom(1.15);
