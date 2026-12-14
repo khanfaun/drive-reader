@@ -41,8 +41,6 @@ body.reading { overflow: hidden; overscroll-behavior: none; }
 #reader > footer { bottom: 0; display: flex; gap: 12px; align-items: center; justify-content: center; background: var(--bar); padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
 #reader.immersive > header { transform: translateY(-100%); visibility: hidden; }
 #reader.immersive > footer { transform: translateY(100%); visibility: hidden; }
-.pager { display: flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
-#page { width: 58px; padding: 6px; text-align: center; }
 #chapters { flex: 0 1 170px; min-width: 0; }
 #stage { position: absolute; inset: 0; }
 #status { position: absolute; top: 45%; left: 16px; right: 16px; text-align: center; pointer-events: none; }

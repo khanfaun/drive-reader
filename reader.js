@@ -76,8 +76,6 @@ export function close() {
   old?.destroy();
   $('comic').replaceChildren();
   $('book').replaceChildren();
-  $('page').value = 1;
-  $('total').textContent = 0;
   setStatus('');
   toggleBars(false);
 }
@@ -94,9 +92,6 @@ export async function open(source, { page = 1, location, progress, edge } = {}) 
 
   const report = (current, total, extra) => {
     if (id !== session) return;
-    $('page').value = current;
-    $('page').max = total;
-    $('total').textContent = kind === 'book' ? '100%' : total;
     progress?.(current, total, extra);
   };
 
@@ -218,7 +213,7 @@ function attach(target) {
 attach($('comic'));
 document.addEventListener('gesturestart', (e) => { if (!$('reader').hidden) e.preventDefault(); });
 
-$('page').addEventListener('change', () => engine?.goto(Number($('page').value)));
+$('first').onclick = () => engine?.goto(0);
 $('zoomIn').onclick = () => engine?.zoom(1.15);
 $('zoomOut').onclick = () => engine?.zoom(1 / 1.15);
 // ---- Giao diện sáng/tối ----
