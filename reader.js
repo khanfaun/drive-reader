@@ -14,6 +14,22 @@ let abort = null;
 let onEdge = () => {};
 
 const setStatus = (text) => { $('status').textContent = text; };
+
+// Hiện số MB đã tải; lâu không nhúc nhích thì báo để biết là đang đứng chứ không phải chậm
+let stall = 0;
+const progressText = (loaded, total) => {
+  const mb = (bytes) => (bytes / 1048576).toFixed(1);
+  if (!total) return `Đang tải ${mb(loaded)} MB`;
+  return `Đang tải ${Math.min(100, Math.round(loaded / total * 100))}% (${mb(loaded)}/${mb(total)} MB)`;
+};
+function showProgress(loaded, total) {
+  clearTimeout(stall);
+  const text = progressText(loaded, total);
+  setStatus(text);
+  stall = setTimeout(() => {
+    if ($('status').textContent === text) setStatus(`${text} · không nhận thêm dữ liệu, kiểm tra mạng hoặc mở lại chương`);
+  }, 30_000);
+}
 const toggleBars = (hide) => $('reader').classList.toggle('immersive', hide);
 const isDarkTheme = () => document.documentElement.dataset.theme === 'dark';
 
@@ -26,7 +42,10 @@ async function loadPdf(source, id) {
     standardFontDataUrl: `${CDN}/standard_fonts/`,
   }));
   current.onProgress = ({ loaded, total }) => {
-    if (id === session && !engine) setStatus(total ? `Đang tải ${Math.min(100, Math.round(loaded / total * 100))}%` : 'Đang tải...');
+    if (id !== session || engine) return;
+    // tải đủ rồi nhưng máy còn đang đọc cấu trúc file
+    if (total && loaded >= total) setStatus('Đang mở file...');
+    else showProgress(loaded, total);
   };
   current.onPassword = (update, reason) => {
     const password = prompt(reason === 2 ? 'Sai mật khẩu, nhập lại:' : 'PDF có mật khẩu:');
@@ -48,14 +67,14 @@ async function fetchFile(source, signal, onProgress) {
     if (done) break;
     chunks.push(value);
     loaded += value.length;
-    onProgress?.(total ? `Đang tải ${Math.round(loaded / total * 100)}%` : `Đang tải ${(loaded / 1048576).toFixed(1)} MB`);
+    onProgress?.(loaded, total);
   }
   return new File(chunks, source.name);
 }
 function download(source, id) {
   if (source.data) return new File([source.data], source.name);
   abort = new AbortController();
-  return fetchFile(source, abort.signal, (text) => { if (id === session && !engine) setStatus(text); });
+  return fetchFile(source, abort.signal, (loaded, total) => { if (id === session && !engine) showProgress(loaded, total); });
 }
 
 // Giữ sẵn đúng một chương kế tiếp trong bộ nhớ
@@ -64,11 +83,17 @@ export function preload(source) {
   if (ahead?.url === source.url) return;
   ahead?.controller.abort();
   const controller = new AbortController();
-  ahead = { url: source.url, controller, file: fetchFile(source, controller.signal).catch(() => null) };
+  const entry = { url: source.url, controller, loaded: 0, total: 0, watch: null };
+  entry.file = fetchFile(source, controller.signal, (loaded, total) => {
+    Object.assign(entry, { loaded, total });
+    entry.watch?.(loaded, total);
+  }).catch(() => null);
+  ahead = entry;
 }
 
 export function close() {
   session++;
+  clearTimeout(stall);
   abort?.abort();
   task?.destroy();
   task = abort = null;
@@ -99,6 +124,8 @@ export async function open(source, { id: fileId, page = 1, offset = 0, location,
   setStatus('Đang tải...');
   try {
     if (source.url && ahead?.url === source.url) {
+      if (ahead.loaded) showProgress(ahead.loaded, ahead.total);
+      ahead.watch = (loaded, total) => { if (id === session) showProgress(loaded, total); };
       const file = await ahead.file; // tải trước hỏng thì tải lại như thường
       if (id !== session) return;
       if (file) source = { name: source.name, data: file };
