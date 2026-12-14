@@ -61,10 +61,10 @@ menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; }
 .pages { width: min(100%, 900px); min-height: 100%; margin: 0 auto; display: flex; flex-direction: column; justify-content: center; }
 .pages { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .pages > * { display: block; flex: none; width: 100%; }
-.pages img { min-height: 60vh; object-fit: contain; }
-.pages img.loaded { min-height: 0; }
+.pages > img { min-height: 60vh; object-fit: contain; }
+.pages > img.loaded { min-height: 0; }
 .sheet { background: #fff; overflow: hidden; }
-.sheet canvas { display: block; width: 100%; height: 100%; }
+.sheet canvas, .sheet img { display: block; width: 100%; height: 100%; }
 #book { position: absolute; inset: 60px 0 68px; background: var(--bar); }
 #reader.immersive #book { inset: 0; }
 foliate-view { display: block; width: 100%; height: 100%; }
