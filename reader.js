@@ -27,6 +27,7 @@ let session = 0;
 let task = null;
 let abort = null;
 let pdfStart = null;
+const stopGlide = [];
 let onEdge = () => {};
 
 const setStatus = (text) => { $('status').textContent = text; };
@@ -34,9 +35,43 @@ const toggleBars = (hide) => $('reader').classList.toggle('immersive', hide);
 const isDarkTheme = () => document.documentElement.dataset.theme === 'dark';
 
 // ---- PDF ----
-function applyPdfLayout() {
-  viewer.currentScaleValue = 'page-width';
+let narrowest = 0; // bề ngang trang hẹp nhất ở tỉ lệ 1
+let atFit = true;
+function fitScale() {
+  if (narrowest) return container.clientWidth / narrowest;
+  const width = viewer.getPageView(viewer.currentPageNumber - 1).viewport.width;
+  return viewer.currentScale * container.clientWidth / width;
 }
+function applyPdfLayout() {
+  atFit = true;
+  if (mobile && narrowest) viewer.currentScale = fitScale();
+  else viewer.currentScaleValue = 'page-width';
+}
+const centerX = (target) => { target.scrollLeft = (target.scrollWidth - target.clientWidth) / 2; };
+// Chỉ mở kéo ngang khi trang đang xem rộng hơn màn hình
+function updatePan(target) {
+  let widest = 0;
+  const top = target.scrollTop;
+  const bottom = top + target.clientHeight;
+  for (const node of target === container ? $('viewer').children : target.children) {
+    if (node.offsetTop + node.offsetHeight > top && node.offsetTop < bottom) widest = Math.max(widest, node.offsetWidth);
+  }
+  const wide = widest > target.clientWidth * 1.02;
+  if (!wide) centerX(target);
+  target.classList.toggle('zoomed', wide);
+}
+eventBus.on('pagesloaded', () => {
+  if (!mobile || !pdfStart) return;
+  const widths = Array.from({ length: viewer.pagesCount }, (_, i) => viewer.getPageView(i).viewport.width / viewer.currentScale);
+  narrowest = Math.min(...widths);
+  if (atFit) {
+    const page = viewer.currentPageNumber;
+    applyPdfLayout();
+    viewer.currentPageNumber = page;
+  }
+  centerX(container);
+  updatePan(container);
+});
 const pdfEngine = {
   goto: (n) => { if (n >= 1 && n <= viewer.pagesCount) viewer.currentPageNumber = n; },
   turn: (step) => {
@@ -48,14 +83,16 @@ const pdfEngine = {
   // trên điện thoại, thu nhỏ hết cỡ là vừa đúng chiều ngang màn hình
   zoom(factor) {
     const before = viewer.currentScale;
-    const width = viewer.getPageView(viewer.currentPageNumber - 1).viewport.width;
-    const fit = before * container.clientWidth / width;
+    const fit = fitScale();
     const next = before * factor;
-    if (mobile && next <= fit) viewer.currentScaleValue = 'page-width';
-    else viewer.currentScale = Math.min(mobile ? fit * 5 : 5, Math.max(0.3, next));
+    atFit = mobile && next <= fit;
+    if (mobile) viewer.currentScale = atFit ? fit : Math.min(fit * 5, next);
+    else viewer.currentScale = Math.min(5, Math.max(0.3, next));
     return viewer.currentScale / before;
   },
   destroy() {
+    narrowest = 0;
+    atFit = true;
     viewer.setDocument(null);
     linkService.setDocument(null);
   },
@@ -97,10 +134,8 @@ async function openPdf(source, page, report, id) {
 }
 
 // ---- Định dạng khác phải tải trọn file ----
-async function download(source, id) {
-  if (source.data) return new File([source.data], source.name);
-  abort = new AbortController();
-  const response = await fetch(source.url, { headers: source.headers, signal: abort.signal });
+async function fetchFile(source, signal, onProgress) {
+  const response = await fetch(source.url, { headers: source.headers, signal });
   if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
   const total = Number(response.headers.get('Content-Length'));
   const chunks = [];
@@ -110,9 +145,23 @@ async function download(source, id) {
     if (done) break;
     chunks.push(value);
     loaded += value.length;
-    if (id === session) setStatus(total ? `Đang tải ${Math.round(loaded / total * 100)}%` : `Đang tải ${(loaded / 1048576).toFixed(1)} MB`);
+    onProgress?.(total ? `Đang tải ${Math.round(loaded / total * 100)}%` : `Đang tải ${(loaded / 1048576).toFixed(1)} MB`);
   }
   return new File(chunks, source.name);
+}
+function download(source, id) {
+  if (source.data) return new File([source.data], source.name);
+  abort = new AbortController();
+  return fetchFile(source, abort.signal, (text) => { if (id === session) setStatus(text); });
+}
+
+// Giữ sẵn đúng một chương kế tiếp trong bộ nhớ
+let ahead = null; // { url, controller, file }
+export function preload(source) {
+  if (ahead?.url === source.url) return;
+  ahead?.controller.abort();
+  const controller = new AbortController();
+  ahead = { url: source.url, controller, file: fetchFile(source, controller.signal).catch(() => null) };
 }
 
 export function close() {
@@ -120,6 +169,7 @@ export function close() {
   abort?.abort();
   task?.destroy();
   task = abort = null;
+  stopGlide.forEach((stop) => stop());
   const old = engine;
   engine = null;
   pdfStart = null;
@@ -155,6 +205,11 @@ export async function open(source, { page = 1, location, progress, edge } = {}) 
 
   setStatus('Đang tải...');
   try {
+    if (source.url && ahead?.url === source.url) {
+      const file = await ahead.file; // tải trước hỏng thì tải lại như thường
+      if (id !== session) return;
+      if (file) source = { name: source.name, data: file };
+    }
     if (kind === 'pdf') return await openPdf(source, page, report, id);
     const file = await download(source, id);
     if (id !== session) return;
@@ -219,9 +274,18 @@ function attach(target) {
   const reset = () => {
     if (!book) zoomed().style.transform = zoomed().style.transformOrigin = '';
     pinch = null;
+    target.removeEventListener('touchmove', move);
+  };
+  const move = (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    pinch.ratio = distance(e.touches) / pinch.start;
+    // xem trước ngay dưới ngón tay, render lại khi thả
+    if (!book) zoomed().style.transform = `scale(${pinch.ratio})`;
   };
   target.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 2) return;
+    target.addEventListener('touchmove', move, { passive: false });
     const [a, b] = e.touches;
     const box = stage.getBoundingClientRect();
     pinch = {
@@ -233,13 +297,6 @@ function attach(target) {
     if (target === container) zoomed().style.transformOrigin = `${target.scrollLeft + pinch.x}px ${target.scrollTop + pinch.y}px`;
     else if (!book) zoomed().style.transformOrigin = `${pinch.x}px ${pinch.y}px`;
   }, { passive: true });
-  target.addEventListener('touchmove', (e) => {
-    if (!pinch || e.touches.length !== 2) return;
-    e.preventDefault();
-    pinch.ratio = distance(e.touches) / pinch.start;
-    // xem trước ngay dưới ngón tay, render lại khi thả
-    if (!book) zoomed().style.transform = `scale(${pinch.ratio})`;
-  }, { passive: false });
   target.addEventListener('touchend', (e) => {
     if (!pinch || e.touches.length) return;
     const { ratio, x, y } = pinch;
@@ -249,38 +306,71 @@ function attach(target) {
     const top = target.scrollTop;
     const applied = engine.zoom(ratio);
     if (book) return;
-    // chỉ cho kéo ngang khi trang thực sự rộng hơn màn hình
-    target.classList.toggle('zoomed', target.scrollWidth > target.clientWidth * 1.02);
-    target.scrollLeft = (left + x) * applied - x;
-    target.scrollTop = (top + y) * applied - y;
+    updatePan(target);
   });
   target.addEventListener('touchcancel', reset);
 
-  // Đang phóng to: vuốt chủ yếu theo chiều dọc thì giữ nguyên vị trí ngang
+  // đổi khả năng kéo ngang khi cuộn đã dừng, tránh làm đứt quán tính
   if (book) return;
+  let timer = 0;
   let drag = null;
+  let frame = 0;
+  const settle = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => (drag ? settle() : updatePan(target)), 200);
+  };
+  target.addEventListener('scroll', settle, { passive: true });
+
+  // Khi trang rộng hơn màn hình (touch-action: none) thì tự cuộn: mỗi lần vuốt chỉ đi theo một trục
+  const scrollAxis = (axis, delta) => {
+    if (axis === 'x') target.scrollLeft -= delta;
+    else target.scrollTop -= delta;
+  };
+  const stop = () => cancelAnimationFrame(frame);
+  stopGlide.push(stop);
   target.addEventListener('touchstart', (e) => {
-    drag = e.touches.length === 1 && target.classList.contains('zoomed')
-      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, left: target.scrollLeft, vertical: null }
-      : null;
+    stop();
+    drag = null;
+    if (e.touches.length !== 1 || !target.classList.contains('zoomed')) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    drag = { x, y, lastX: x, lastY: y, time: e.timeStamp, axis: null, speed: 0 };
   }, { passive: true });
   target.addEventListener('touchmove', (e) => {
-    if (!drag || drag.vertical !== null || e.touches.length !== 1) return;
-    const dx = Math.abs(e.touches[0].clientX - drag.x);
-    const dy = Math.abs(e.touches[0].clientY - drag.y);
-    // phải vuốt ngang rõ ràng mới tính là kéo ngang
-    if (dx + dy > 6) drag.vertical = dx < dy * 1.5;
+    if (!drag || e.touches.length !== 1) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (!drag.axis) {
+      if (Math.hypot(x - drag.x, y - drag.y) < 8) return;
+      drag.axis = Math.abs(x - drag.x) > Math.abs(y - drag.y) ? 'x' : 'y';
+    }
+    const delta = drag.axis === 'x' ? x - drag.lastX : y - drag.lastY;
+    scrollAxis(drag.axis, delta);
+    drag.speed = delta / Math.max(1, e.timeStamp - drag.time); // px mỗi ms
+    Object.assign(drag, { lastX: x, lastY: y, time: e.timeStamp });
   }, { passive: true });
-  target.addEventListener('scroll', () => {
-    if (drag?.vertical && target.scrollLeft !== drag.left) target.scrollLeft = drag.left;
-  }, { passive: true });
+  target.addEventListener('touchend', (e) => {
+    if (!drag) return;
+    const { axis, time } = drag;
+    let { speed } = drag;
+    drag = null;
+    if (!axis || e.timeStamp - time > 80) return; // dừng tay rồi mới nhấc thì không trôi
+    let last = performance.now();
+    const glide = (now) => {
+      const passed = Math.min(64, now - last);
+      last = now;
+      scrollAxis(axis, speed * passed);
+      speed *= 0.95 ** (passed / 16);
+      if (Math.abs(speed) > 0.02) frame = requestAnimationFrame(glide);
+    };
+    frame = requestAnimationFrame(glide);
+  });
+  target.addEventListener('touchcancel', () => { drag = null; });
 }
 attach(container);
 attach($('comic'));
 
 addEventListener('resize', () => {
   // Chỉ canh lại khi người dùng đang ở chế độ vừa khung
-  if (engine === pdfEngine && viewer.currentScaleValue === 'page-width') applyPdfLayout();
+  if (engine === pdfEngine && atFit) applyPdfLayout();
 });
 
 $('page').addEventListener('change', () => engine?.goto(Number($('page').value)));

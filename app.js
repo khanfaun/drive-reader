@@ -186,7 +186,7 @@ async function renderReader(parent, fileId, mine) {
     ? { name, data: localFile }
     : { name, url: drive.mediaUrl(fileId), headers: drive.resourceHeaders(fileId) };
   const saved = pages[fileId];
-  reader.open(source, {
+  await reader.open(source, {
     page: saved && saved.page < saved.pages ? saved.page : 1,
     location: saved && saved.page < saved.pages ? saved.cfi : undefined,
     progress(page, total, extra) {
@@ -202,6 +202,15 @@ async function renderReader(parent, fileId, mine) {
       if (mine === token) goChapter(step);
     },
   });
+  if (mine !== token) return;
+  await checking;
+  if (mine === token) preloadNext();
+}
+
+// Tải sẵn chương sau để chuyển chương không phải đợi
+function preloadNext() {
+  const next = chapters[chapterIndex + 1];
+  if (next) reader.preload({ name: next.name, url: drive.mediaUrl(next.id), headers: drive.resourceHeaders(next.id) });
 }
 
 function setChapters(list, fileId) {
@@ -220,7 +229,11 @@ function checkNewChapters(fileId, mine) {
   if (Date.now() - checkedAt < 30_000) return checking;
   checkedAt = Date.now();
   checking = drive.refresh(folderId)
-    .then(({ pdfs }) => { if (mine === token) setChapters(pdfs, fileId); })
+    .then(({ pdfs }) => {
+      if (mine !== token) return;
+      setChapters(pdfs, fileId);
+      preloadNext(); // chương mới vừa xuất hiện
+    })
     .catch(() => {}); // mất mạng thì giữ danh sách cũ
   return checking;
 }

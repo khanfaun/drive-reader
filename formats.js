@@ -56,7 +56,14 @@ export async function openComic(file, host, { page, report }) {
 
   for (const node of nodes) node.addEventListener('load', () => {
     node.classList.add('loaded');
-    if (anchored) place();
+    // trang ngang (hai trang ghép) rộng hơn để cao bằng trang dọc
+    const ratio = node.naturalWidth / node.naturalHeight;
+    if (ratio > 1 && matchMedia('(pointer: coarse)').matches) node.style.setProperty('--wide', ratio / 0.7);
+    if (anchored) {
+      place();
+      host.scrollLeft = (host.scrollWidth - host.clientWidth) / 2;
+    }
+    host.dispatchEvent(new Event('scroll')); // tính lại có cần kéo ngang không
   });
   const release = () => { anchored = false; };
   const onScroll = () => {

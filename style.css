@@ -63,8 +63,8 @@ dialog { width: min(420px, 92vw); border-radius: 10px; }
 dialog input { width: 100%; background: #fff; color: #000; }
 menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; }
 
-#comic { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; padding: 60px 0 80px; --zoom: 1; }
-#comic img { display: block; width: calc(min(100%, 900px) * var(--zoom)); margin: 0 auto; min-height: 60vh; object-fit: contain; }
+#comic { position: absolute; inset: 0; overflow: auto; container-type: inline-size; display: grid; grid-template-columns: minmax(100%, max-content); grid-auto-rows: max-content; justify-items: center; align-content: safe center; overscroll-behavior: contain; touch-action: pan-x pan-y; padding: 60px 0 80px; --zoom: 1; }
+#comic img { display: block; width: calc(min(100cqw, 900px) * var(--zoom) * var(--wide, 1)); max-width: none; min-height: 60vh; object-fit: contain; }
 #comic img.loaded { min-height: 0; }
 #book { position: absolute; inset: 60px 0 68px; background: var(--bar); }
 #reader.immersive #book { inset: 0; }
@@ -79,6 +79,10 @@ foliate-view { display: block; width: 100%; height: 100%; }
 
 /* cảm ứng: ở cỡ vừa màn hình chỉ cuộn dọc, không cho trôi ngang */
 @media (pointer: coarse) {
-  #container, #comic { overflow-x: hidden; touch-action: pan-y; }
-  #container.zoomed, #comic.zoomed { overflow-x: auto; touch-action: pan-x pan-y; }
+  #container, #comic { overflow-x: hidden; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+  #container.zoomed, #comic.zoomed { overflow-x: auto; touch-action: none; }
 }
+
+/* mọi trang nằm giữa màn hình: ngang theo trang rộng nhất, dọc khi nội dung thấp hơn màn hình */
+#viewer.pdfViewer { width: max-content; min-width: 100%; min-height: 100%; display: flex; flex-direction: column; justify-content: center; }
+#viewer.pdfViewer .page { flex: none; }
