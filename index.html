@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#202124">
+<!-- Chặn script nhúng trong file EPUB/MOBI đọc API key -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/ https://cdn.jsdelivr.net/npm/libarchive.js@2.0.2/ https://cdn.jsdelivr.net/gh/johnfactotum/foliate-js@78914aef4466eb960965702401634c2cb348e9b1/ 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' blob: https://cdn.jsdelivr.net; img-src 'self' data: blob: https:; font-src 'self' data: blob: https://cdn.jsdelivr.net; connect-src 'self' data: blob: https://www.googleapis.com https://cdn.jsdelivr.net; frame-src blob:; object-src 'none'; base-uri 'none'">
+<title>Tủ truyện</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/web/pdf_viewer.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="browse">
+  <header class="top">
+    <button id="back" type="button" aria-label="Quay lại" hidden>←</button>
+    <h1><a id="home" href="#/">Tủ truyện</a><span id="heading"></span></h1>
+    <button id="refresh" type="button" aria-label="Tải lại danh sách">⟳</button>
+    <label class="btn">File<input id="file" type="file" accept=".pdf,.cbz,.cbr,.cb7,.cbt,.zip,.rar,.7z,.epub,.mobi,.azw,.azw3,.fb2,.fbz" hidden></label>
+    <button class="theme" type="button" aria-label="Đổi giao diện sáng/tối"></button>
+    <button id="settings" type="button">Key</button>
+  </header>
+  <form id="addForm" class="bar">
+    <input id="link" placeholder="Dán link thư mục Google Drive..." autocomplete="off">
+    <button>Thêm</button>
+  </form>
+  <div class="bar"><input id="filter" type="search" placeholder="Lọc theo tên..." hidden></div>
+  <main id="content"></main>
+</div>
+
+<div id="reader" hidden>
+  <header class="top">
+    <a id="toList" class="btn" href="#/" aria-label="Danh sách chương">←</a>
+    <a class="btn" href="#/" aria-label="Về Tủ truyện" title="Về Tủ truyện">⌂</a>
+    <h1 id="chapterName"></h1>
+    <details>
+      <summary class="btn" aria-label="Tùy chọn đọc">⚙</summary>
+      <div class="menu">
+        <button id="mode" type="button"></button>
+        <button id="direction" type="button"></button>
+        <button class="theme" type="button" aria-label="Đổi giao diện sáng/tối"></button>
+        <button id="dark" type="button">Đảo màu trang</button>
+        <div class="zoom">
+          <button id="zoomOut" type="button" aria-label="Thu nhỏ">−</button>
+          <button id="fit" type="button">Vừa khung</button>
+          <button id="zoomIn" type="button" aria-label="Phóng to">+</button>
+        </div>
+      </div>
+    </details>
+  </header>
+  <div id="stage">
+    <div id="container"><div id="viewer" class="pdfViewer"></div></div>
+    <div id="comic" tabindex="0" hidden></div>
+    <div id="book" hidden></div>
+    <div id="status" role="status"></div>
+  </div>
+  <footer>
+    <button id="prev" type="button" aria-label="Chương trước">‹</button>
+    <select id="chapters" aria-label="Danh sách chương"></select>
+    <button id="next" type="button" aria-label="Chương sau">›</button>
+    <div class="pager"><input id="page" type="number" inputmode="numeric" min="1" value="1" aria-label="Trang">/<span id="total">0</span></div>
+  </footer>
+</div>
+
+<dialog id="keyDialog">
+  <form method="dialog">
+    <p>Google Drive API key (chỉ lưu trong trình duyệt này)</p>
+    <input id="key" autocomplete="off">
+    <menu>
+      <button value="cancel">Hủy</button>
+      <button value="save">Lưu</button>
+    </menu>
+  </form>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
