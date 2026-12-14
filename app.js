@@ -122,7 +122,7 @@ async function renderFolder(id, mine) {
   $('filter').value = '';
   $('content').replaceChildren(el('p', { textContent: 'Đang tải...' }));
   try {
-    const { folders, pdfs } = await drive.list(id);
+    const { folders, pdfs } = await drive.refresh(id);
     if (mine !== token) return;
     const content = $('content');
     content.replaceChildren();
@@ -156,17 +156,17 @@ async function renderReader(parent, fileId, mine) {
     if (!single) {
       const { pdfs } = await drive.list(parent);
       if (mine !== token) return;
-      chapters = pdfs;
-      chapterIndex = pdfs.findIndex((f) => f.id === fileId);
+      setChapters(pdfs, fileId);
     }
   } catch (error) {
     if (mine !== token) return;
     $('status').textContent = errorText(error);
     return;
   }
-  $('chapters').replaceChildren(...chapters.map((f) => el('option', { value: f.id, textContent: title(f.name) })));
-  $('chapters').value = fileId;
-  updateNav();
+
+  checkedAt = 0;
+  checking = null;
+  checkNewChapters(fileId, mine);
 
   const chapter = title(meta[fileId]?.name ?? 'Truyện');
   const series = single ? chapter : nameOf(parent);
@@ -188,9 +188,34 @@ async function renderReader(parent, fileId, mine) {
       progress[single ? fileId : parent] = { fileId, page, pages: total, series, chapter, single, time: Date.now(), ...extra };
       save('pages', pages);
       save('progress', progress);
+      if (page >= total) checkNewChapters(fileId, mine);
     },
-    edge: goChapter,
+    async edge(step) {
+      if (step > 0 && !chapters[chapterIndex + 1]) await checkNewChapters(fileId, mine);
+      if (mine === token) goChapter(step);
+    },
   });
+}
+
+function setChapters(list, fileId) {
+  chapters = list;
+  chapterIndex = list.findIndex((f) => f.id === fileId);
+  $('chapters').replaceChildren(...list.map((f) => el('option', { value: f.id, textContent: title(f.name) })));
+  $('chapters').value = fileId;
+  updateNav();
+}
+
+// Đang ở chương cuối thì hỏi lại Drive xem có chương mới không (tối đa 30 giây một lần)
+let checkedAt = 0;
+let checking = null;
+function checkNewChapters(fileId, mine) {
+  if (folderId === '-' || chapterIndex < 0 || chapterIndex < chapters.length - 1) return checking;
+  if (Date.now() - checkedAt < 30_000) return checking;
+  checkedAt = Date.now();
+  checking = drive.refresh(folderId)
+    .then(({ pdfs }) => { if (mine === token) setChapters(pdfs, fileId); })
+    .catch(() => {}); // mất mạng thì giữ danh sách cũ
+  return checking;
 }
 
 function updateNav() {

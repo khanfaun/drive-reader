@@ -56,6 +56,11 @@ export function list(folderId) {
   return cache.get(folderId);
 }
 export const clearCache = () => cache.clear();
+// Lấy lại danh sách mới nhất của một thư mục
+export function refresh(folderId) {
+  cache.delete(folderId);
+  return list(folderId);
+}
 
 async function fetchList(folderId) {
   const files = [];
