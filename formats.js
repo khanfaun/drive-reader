@@ -11,7 +11,7 @@ export function kindOf(name) {
 
 const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
 
-export async function openComic(file, host, { page, prefs, report }) {
+export async function openComic(file, host, { page, report }) {
   const { Archive } = await import(`${ARCHIVE}/libarchive.js`);
   Archive.init({
     // Worker khác domain phải bọc qua blob
@@ -39,34 +39,28 @@ export async function openComic(file, host, { page, prefs, report }) {
   let zoom = 1;
   let anchored = true; // giữ đúng trang trong lúc ảnh phía trên còn đang tải
 
-  const place = () => {
-    nodes.forEach((node, i) => node.classList.toggle('current', i === current - 1));
-    if (prefs.paged) host.scrollTo(0, 0);
-    else host.scrollTop = nodes[current - 1].offsetTop;
-  };
+  const place = () => { host.scrollTop = nodes[current - 1].offsetTop; };
   const goto = (n) => {
     current = Math.min(Math.max(1, n), nodes.length);
     anchored = true;
-    if (prefs.paged) nodes[current - 1].loading = 'eager';
     place();
     report(current, nodes.length);
   };
-  const layout = () => {
-    host.classList.toggle('paged', prefs.paged);
-    goto(current);
-  };
+  const smallest = matchMedia('(pointer: coarse)').matches ? 1 : 0.5;
   const setZoom = (value) => {
-    zoom = Math.min(4, Math.max(0.5, value));
+    const before = zoom;
+    zoom = Math.min(4, Math.max(smallest, value));
     host.style.setProperty('--zoom', zoom);
+    return zoom / before;
   };
 
   for (const node of nodes) node.addEventListener('load', () => {
     node.classList.add('loaded');
-    if (anchored && !prefs.paged) place();
+    if (anchored) place();
   });
   const release = () => { anchored = false; };
   const onScroll = () => {
-    if (prefs.paged || anchored) return;
+    if (anchored) return;
     const line = host.scrollTop + host.clientHeight / 2;
     let low = 0;
     let high = nodes.length - 1;
@@ -84,19 +78,20 @@ export async function openComic(file, host, { page, prefs, report }) {
   host.addEventListener('scroll', onScroll, { passive: true });
 
   setZoom(1);
-  layout();
+  goto(current);
 
   return {
     goto,
-    layout,
     turn: (step) => {
       const next = current + step;
       if (next < 1 || next > nodes.length) return false;
       goto(next);
       return true;
     },
-    zoom: (factor) => setZoom(zoom * factor),
-    fit: () => setZoom(1),
+    zoom: (factor) => {
+      anchored = false;
+      return setZoom(zoom * factor);
+    },
     destroy() {
       events.forEach((type) => host.removeEventListener(type, release));
       host.removeEventListener('scroll', onScroll);
@@ -106,7 +101,7 @@ export async function openComic(file, host, { page, prefs, report }) {
   };
 }
 
-export async function openBook(file, host, { page, location, prefs, report, attach, dark }) {
+export async function openBook(file, host, { page, location, report, attach, dark }) {
   await import(`${FOLIATE}/view.js`);
   const view = document.createElement('foliate-view');
   host.replaceChildren(view);
@@ -118,7 +113,6 @@ export async function openBook(file, host, { page, location, prefs, report, atta
     body { color: ${isDark ? '#ddd' : '#111'} !important; background: transparent !important; line-height: 1.6; }
     a { color: ${isDark ? '#8ab4f8' : '#1a56c4'} !important; }
   `);
-  const layout = () => view.renderer.setAttribute('flow', prefs.paged ? 'paginated' : 'scrolled');
 
   view.addEventListener('load', (e) => attach(e.detail.doc));
   view.addEventListener('relocate', (e) => {
@@ -127,7 +121,8 @@ export async function openBook(file, host, { page, location, prefs, report, atta
   });
   try {
     await view.open(file);
-    if (!view.isFixedLayout) layout();
+    // lật trang để đi hết được mọi phần của sách bằng vuốt/chạm
+    if (!view.isFixedLayout) view.renderer.setAttribute('flow', 'paginated');
     style();
     await view.init({ lastLocation: location });
     if (!location && page > 1) await view.goToFraction(page / 100);
@@ -138,7 +133,6 @@ export async function openBook(file, host, { page, location, prefs, report, atta
 
   return {
     goto: (n) => view.goToFraction(Math.min(100, Math.max(0, n)) / 100),
-    layout: () => { if (!view.isFixedLayout) layout(); },
     turn: (step) => {
       if (step > 0 ? view.renderer.atEnd : view.renderer.atStart) return false;
       if (step > 0) view.next();
@@ -146,7 +140,6 @@ export async function openBook(file, host, { page, location, prefs, report, atta
       return true;
     },
     zoom: (factor) => { size = Math.min(220, Math.max(70, Math.round(size * factor))); style(); },
-    fit: () => { size = 100; style(); },
     theme: () => { isDark = dark(); style(); },
     destroy() {
       view.close();

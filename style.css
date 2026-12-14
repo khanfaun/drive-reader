@@ -38,7 +38,7 @@ body.reading { overflow: hidden; overscroll-behavior: none; }
 #reader { position: fixed; inset: 0; background: var(--stage); }
 #reader > header, #reader > footer { position: absolute; left: 0; right: 0; z-index: 4; transition: transform .2s, visibility .2s; }
 #reader > header { top: 0; }
-#reader > footer { bottom: 0; display: flex; gap: 6px; align-items: center; justify-content: center; background: var(--bar); padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+#reader > footer { bottom: 0; display: flex; gap: 12px; align-items: center; justify-content: center; background: var(--bar); padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
 #reader.immersive > header { transform: translateY(-100%); visibility: hidden; }
 #reader.immersive > footer { transform: translateY(100%); visibility: hidden; }
 .pager { display: flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
@@ -52,15 +52,13 @@ body.reading { overflow: hidden; overscroll-behavior: none; }
 .pdfViewer .page { margin: 0 auto; }
 #status { position: absolute; top: 45%; left: 16px; right: 16px; text-align: center; pointer-events: none; }
 #status:empty { display: none; }
-body.dark .pdfViewer .page { filter: invert(.9) hue-rotate(180deg); }
 
-details { position: relative; }
-summary { list-style: none; }
-summary::-webkit-details-marker { display: none; }
-.menu { position: absolute; right: 0; top: calc(100% + 8px); width: 220px; display: grid; gap: 6px; padding: 8px; background: var(--bar); border: 1px solid var(--line); border-radius: 10px; }
-.zoom { display: flex; gap: 6px; }
-.zoom button { flex: 1; }
-
+#reader > header { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 12px; }
+.side, .zoom { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.side.end { justify-content: flex-end; }
+.zoom button { min-width: 44px; }
+/* màn hẹp: tên chương đã có ở thanh dưới */
+@media (max-width: 600px) { #chapterName { display: none; } }
 dialog { width: min(420px, 92vw); border-radius: 10px; }
 dialog input { width: 100%; background: #fff; color: #000; }
 menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; }
@@ -68,10 +66,13 @@ menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; }
 #comic { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; padding: 60px 0 80px; --zoom: 1; }
 #comic img { display: block; width: calc(min(100%, 900px) * var(--zoom)); margin: 0 auto; min-height: 60vh; object-fit: contain; }
 #comic img.loaded { min-height: 0; }
-#comic.paged { padding: 0; display: flex; }
-#comic.paged img { display: none; }
-#comic.paged img.current { display: block; margin: auto; width: auto; min-height: 0; max-width: calc(100% * var(--zoom)); max-height: calc(100% * var(--zoom)); flex: none; }
 #book { position: absolute; inset: 60px 0 68px; background: var(--bar); }
 #reader.immersive #book { inset: 0; }
 foliate-view { display: block; width: 100%; height: 100%; }
-body.dark #comic img { filter: invert(.9) hue-rotate(180deg); }
+
+/* màn cảm ứng: zoom bằng ngón tay, không cần nút; dư chỗ để hiện tên chương */
+@media (pointer: coarse) {
+  #reader > header { grid-template-columns: minmax(0, 1fr) auto; }
+  #reader > header .zoom { display: none; }
+  #chapterName { display: block; }
+}

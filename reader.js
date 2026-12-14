@@ -1,5 +1,4 @@
 // Trang đọc: điều khiển chung cho PDF, truyện nén và sách chữ
-import { load, save } from './drive.js';
 import { kindOf, openComic, openBook } from './formats.js';
 
 const CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38';
@@ -23,7 +22,6 @@ const viewer = new PDFViewer({
 });
 linkService.setViewer(viewer);
 
-const prefs = load('prefs', { paged: false, rtl: true, dark: false });
 let engine = null; // { turn, goto, zoom, fit, layout, destroy, theme? }
 let session = 0;
 let task = null;
@@ -37,8 +35,7 @@ const isDarkTheme = () => document.documentElement.dataset.theme === 'dark';
 
 // ---- PDF ----
 function applyPdfLayout() {
-  viewer.scrollMode = prefs.paged ? 3 : 0;
-  viewer.currentScaleValue = prefs.paged ? 'page-fit' : 'page-width';
+  viewer.currentScaleValue = 'page-width';
 }
 const pdfEngine = {
   goto: (n) => { if (n >= 1 && n <= viewer.pagesCount) viewer.currentPageNumber = n; },
@@ -48,9 +45,16 @@ const pdfEngine = {
     viewer.currentPageNumber = next;
     return true;
   },
-  zoom: (factor) => { viewer.currentScale = Math.min(5, Math.max(0.3, viewer.currentScale * factor)); },
-  fit: applyPdfLayout,
-  layout: applyPdfLayout,
+  // trên điện thoại, thu nhỏ hết cỡ là vừa đúng chiều ngang màn hình
+  zoom(factor) {
+    const before = viewer.currentScale;
+    const width = viewer.getPageView(viewer.currentPageNumber - 1).viewport.width;
+    const fit = before * container.clientWidth / width;
+    const next = before * factor;
+    if (mobile && next <= fit) viewer.currentScaleValue = 'page-width';
+    else viewer.currentScale = Math.min(mobile ? fit * 5 : 5, Math.max(0.3, next));
+    return viewer.currentScale / before;
+  },
   destroy() {
     viewer.setDocument(null);
     linkService.setDocument(null);
@@ -159,8 +163,8 @@ export async function open(source, { page = 1, location, progress, edge } = {}) 
     let readyEngine = false;
     const gated = (...args) => { if (readyEngine) report(...args); else pending = args; };
     const created = kind === 'comic'
-      ? await openComic(file, $('comic'), { page, prefs, report: gated })
-      : await openBook(file, $('book'), { page, location, prefs, report: gated, attach, dark: isDarkTheme });
+      ? await openComic(file, $('comic'), { page, report: gated })
+      : await openBook(file, $('book'), { page, location, report: gated, attach, dark: isDarkTheme });
     if (id !== session) return created.destroy();
     engine = created;
     readyEngine = true;
@@ -186,15 +190,14 @@ function onKey(e) {
   if ($('reader').hidden || e.target.closest?.('input, select, dialog') || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
   e.preventDefault();
-  turn((e.key === 'ArrowRight') !== prefs.rtl ? 1 : -1);
+  turn(e.key === 'ArrowRight' ? 1 : -1);
 }
 document.addEventListener('keydown', onKey);
 
-// Chạm giữa: ẩn/hiện thanh công cụ. Chế độ từng trang: chạm hai bên để lật.
-// Vuốt để lật và chụm hai ngón để zoom. `target` là khung đọc hoặc tài liệu trong iframe của sách.
+// Chạm: ẩn/hiện thanh công cụ (sách chữ: chạm hai bên để lật). Chụm hai ngón để zoom.
+// `target` là khung đọc hoặc tài liệu trong iframe của sách.
 function attach(target) {
   const stage = $('stage');
-  let swipe = null;
   let pinch = null;
   const distance = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   // toạ độ trong iframe lệch so với màn hình, quy về toạ độ màn hình
@@ -205,67 +208,62 @@ function attach(target) {
     if (e.target.closest?.('a[href]') || String((target.defaultView ?? window).getSelection())) return;
     const box = stage.getBoundingClientRect();
     const x = (screenX(e.clientX) - box.left) / box.width;
-    if (prefs.paged && (x < 0.3 || x > 0.7)) turn((x > 0.7) !== prefs.rtl ? 1 : -1);
+    const book = target.nodeType === Node.DOCUMENT_NODE;
+    if (book && (x < 0.3 || x > 0.7)) turn(x > 0.7 ? 1 : -1);
     else toggleBars(!$('reader').classList.contains('immersive'));
   });
+  // sách chữ: chụm để đổi cỡ chữ. PDF và truyện ảnh: phóng quanh điểm giữa hai ngón
+  const book = target.nodeType === Node.DOCUMENT_NODE;
+  const zoomed = () => (target === container ? $('viewer') : target);
+  const reset = () => {
+    if (!book) zoomed().style.transform = zoomed().style.transformOrigin = '';
+    pinch = null;
+  };
   target.addEventListener('touchstart', (e) => {
-    if (e.touches.length === 2) {
-      swipe = null;
-      pinch = { start: distance(e.touches), ratio: 1 };
-    } else if (e.touches.length === 1) {
-      swipe = { x: e.touches[0].screenX, y: e.touches[0].screenY };
-    }
+    if (e.touches.length !== 2) return;
+    const [a, b] = e.touches;
+    const box = stage.getBoundingClientRect();
+    pinch = {
+      start: distance(e.touches),
+      ratio: 1,
+      x: (a.clientX + b.clientX) / 2 - box.left,
+      y: (a.clientY + b.clientY) / 2 - box.top,
+    };
+    if (target === container) zoomed().style.transformOrigin = `${target.scrollLeft + pinch.x}px ${target.scrollTop + pinch.y}px`;
+    else if (!book) zoomed().style.transformOrigin = `${pinch.x}px ${pinch.y}px`;
   }, { passive: true });
   target.addEventListener('touchmove', (e) => {
     if (!pinch || e.touches.length !== 2) return;
     e.preventDefault();
     pinch.ratio = distance(e.touches) / pinch.start;
+    // xem trước ngay dưới ngón tay, render lại khi thả
+    if (!book) zoomed().style.transform = `scale(${pinch.ratio})`;
   }, { passive: false });
   target.addEventListener('touchend', (e) => {
-    if (pinch) {
-      if (e.touches.length) return;
-      engine?.zoom(pinch.ratio);
-      pinch = null;
-      return;
-    }
-    // sách chữ tự xử lý vuốt; khi đang phóng to thì vuốt là để kéo trang
-    if (!swipe || !prefs.paged || target.nodeType === Node.DOCUMENT_NODE || target.scrollWidth > target.clientWidth + 2) return;
-    const dx = e.changedTouches[0].screenX - swipe.x;
-    const dy = e.changedTouches[0].screenY - swipe.y;
-    swipe = null;
-    // Truyện phải→trái: vuốt sang phải là trang kế
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) turn((dx < 0) !== prefs.rtl ? 1 : -1);
+    if (!pinch || e.touches.length) return;
+    const { ratio, x, y } = pinch;
+    reset();
+    if (!engine) return;
+    const left = target.scrollLeft;
+    const top = target.scrollTop;
+    const applied = engine.zoom(ratio);
+    if (book) return;
+    target.scrollLeft = (left + x) * applied - x;
+    target.scrollTop = (top + y) * applied - y;
   });
-  target.addEventListener('touchcancel', () => { swipe = pinch = null; });
+  target.addEventListener('touchcancel', reset);
 }
 attach(container);
 attach($('comic'));
 
 addEventListener('resize', () => {
   // Chỉ canh lại khi người dùng đang ở chế độ vừa khung
-  if (engine === pdfEngine && ['page-fit', 'page-width'].includes(viewer.currentScaleValue)) applyPdfLayout();
+  if (engine === pdfEngine && viewer.currentScaleValue === 'page-width') applyPdfLayout();
 });
 
 $('page').addEventListener('change', () => engine?.goto(Number($('page').value)));
 $('zoomIn').onclick = () => engine?.zoom(1.15);
 $('zoomOut').onclick = () => engine?.zoom(1 / 1.15);
-$('fit').onclick = () => engine?.fit();
-
-function renderPrefs() {
-  $('mode').textContent = prefs.paged ? 'Từng trang' : 'Cuộn dọc';
-  $('direction').textContent = prefs.rtl ? 'Phải → trái' : 'Trái → phải';
-  document.body.classList.toggle('dark', prefs.dark);
-}
-function setPref(name) {
-  prefs[name] = !prefs[name];
-  save('prefs', prefs);
-  renderPrefs();
-}
-$('mode').onclick = () => { setPref('paged'); engine?.layout(); };
-$('direction').onclick = () => setPref('rtl');
-$('dark').onclick = () => setPref('dark');
-renderPrefs();
-
 // ---- Giao diện sáng/tối ----
 function applyTheme() {
   const theme = localStorage.getItem('theme') ?? 'dark';
