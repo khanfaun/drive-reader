@@ -59,6 +59,7 @@ export async function openComic(file, host, { page, offset, report, id }) {
       current = n;
       snap.run();
     },
+    moved: () => snap.postpone(),
   });
   for (const node of nodes) node.addEventListener('load', () => {
     node.classList.add('loaded');
@@ -85,10 +86,13 @@ function sheet(ratio, number, url) {
 // Chỉ lưu khi người đọc dừng lại một lúc, để không làm khựng lúc đang lướt
 function later(task) {
   let timer = 0;
-  return {
-    run: () => { clearTimeout(timer); timer = setTimeout(task, 800); },
-    stop: () => clearTimeout(timer),
+  const stop = () => { clearTimeout(timer); timer = 0; };
+  const run = () => {
+    stop();
+    timer = setTimeout(() => { timer = 0; task(); }, 500);
   };
+  // còn đang lướt thì lùi lại, chỉ chụp khi đã đứng yên nửa giây
+  return { run, stop, postpone: () => { if (timer) run(); } };
 }
 
 // Xem tạm bằng ảnh đã lưu trong khi file đang tải
@@ -161,7 +165,7 @@ export async function openPdf(loading, host, { page, offset, report, id, snapsho
   }
 
   const jpeg = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-  // Lưu ảnh các trang quanh chỗ đang đọc: phía dưới trước, rồi ngược lên
+  // Lưu ảnh trang đang đọc và trang kế
   const snap = later(async () => {
     if (!saver || busy || closed || !doc) return;
     const at = current;
@@ -210,6 +214,7 @@ export async function openPdf(loading, host, { page, offset, report, id, snapsho
     offset,
     report,
     resized: () => pump(),
+    moved: () => snap.postpone(),
     view(n) {
       current = n;
       release();
@@ -235,7 +240,7 @@ export async function openPdf(loading, host, { page, offset, report, id, snapsho
 }
 
 // Dải trang cuộn dọc: nhớ trang, zoom
-function strip(host, nodes, { page, offset = 0, report, view = () => {}, resized = () => {} }) {
+function strip(host, nodes, { page, offset = 0, report, view = () => {}, moved = () => {}, resized = () => {} }) {
   // zoom đổi bề ngang của khối chứa trang, không đụng vào khung cuộn
   const sheets = Object.assign(document.createElement('div'), { className: 'pages' });
   sheets.append(...nodes);
@@ -381,6 +386,7 @@ function strip(host, nodes, { page, offset = 0, report, view = () => {}, resized
   };
   const release = () => { anchored = false; };
   const onScroll = () => {
+    moved();
     if (anchored) return;
     const index = locate();
     if (index + 1 !== current) {

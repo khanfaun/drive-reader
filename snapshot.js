@@ -1,17 +1,12 @@
-// Ảnh các trang quanh chỗ đang đọc, lưu trên máy để mở lại là thấy ngay
+// Ảnh trang đang đọc và trang kế, lưu trên máy để mở lại là thấy ngay
 import { load, save } from './drive.js';
 
-export const AROUND = 5; // số trang lưu trước và sau trang đang đọc
 const CHAPTERS = 5; // chỉ giữ vài chương gần nhất cho đỡ tốn bộ nhớ
 const key = (id, name) => `/_snap/${id}/${name}`;
 const store = () => caches.open('snapshots');
 
-// Thứ tự ưu tiên: trang đang đọc, các trang phía dưới, rồi ngược lên phía trên
-export function around(page, total) {
-  const down = Array.from({ length: AROUND + 1 }, (_, i) => page + i);
-  const up = Array.from({ length: AROUND }, (_, i) => page - 1 - i);
-  return [...down, ...up].filter((n) => n >= 1 && n <= total);
-}
+// Chỉ lưu trang đang đọc và trang ngay sau nó
+export const around = (page, total) => [page, page + 1].filter((n) => n >= 1 && n <= total);
 
 async function remove(cache, id, keep = () => false) {
   for (const request of await cache.keys()) {
@@ -42,8 +37,9 @@ export async function writer(id) {
       info: (data) => cache.put(key(id, 'info'), Response.json(data)),
       // bỏ các trang đã đi xa
       async prune(page) {
-        await remove(cache, id, (name) => name === 'info' || Math.abs(Number(name) - page) <= AROUND);
-        for (const n of have) if (Math.abs(n - page) > AROUND) have.delete(n);
+        const keep = [page, page + 1];
+        await remove(cache, id, (name) => name === 'info' || keep.includes(Number(name)));
+        for (const n of have) if (!keep.includes(n)) have.delete(n);
       },
     };
   } catch {
