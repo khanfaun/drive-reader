@@ -61,6 +61,7 @@ menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; }
 #comic { position: absolute; inset: 0; overflow: auto; overflow-anchor: none; overscroll-behavior: contain; touch-action: pan-x pan-y; padding: 60px 0 80px; }
 /* truyện ít trang thì nằm giữa theo chiều dọc */
 .pages { width: min(100%, 900px); min-height: 100%; margin: 0 auto; display: flex; flex-direction: column; justify-content: center; }
+.pages { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .pages > * { display: block; flex: none; width: 100%; }
 .pages img { min-height: 60vh; object-fit: contain; }
 .pages img.loaded { min-height: 0; }

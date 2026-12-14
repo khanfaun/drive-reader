@@ -117,6 +117,7 @@ export async function openPdf(doc, host, { page, report }) {
   const list = strip(host, nodes, {
     page,
     report,
+    resized: () => pump(),
     view(n) {
       current = n;
       release();
@@ -125,10 +126,6 @@ export async function openPdf(doc, host, { page, report }) {
   });
   return {
     ...list,
-    zoom(factor, x, y) {
-      list.zoom(factor, x, y);
-      pump(); // vẽ lại cho nét ở cỡ mới
-    },
     destroy() {
       closed = true;
       list.destroy();
@@ -138,7 +135,7 @@ export async function openPdf(doc, host, { page, report }) {
 }
 
 // Dải trang cuộn dọc: nhớ trang, zoom
-function strip(host, nodes, { page, report, view = () => {} }) {
+function strip(host, nodes, { page, report, view = () => {}, resized = () => {} }) {
   // zoom đổi bề ngang của khối chứa trang, không đụng vào khung cuộn
   const sheets = Object.assign(document.createElement('div'), { className: 'pages' });
   sheets.append(...nodes);
@@ -162,18 +159,30 @@ function strip(host, nodes, { page, report, view = () => {} }) {
     sheets.style.width = `calc(min(100%, 900px) * ${zoom})`;
     host.classList.toggle('zoomed', zoom > 1.01);
   };
-  const endPreview = () => { sheets.style.transform = sheets.style.transformOrigin = ''; };
+  let timer = 0; // hiệu ứng đang chạy
+  const endPreview = () => {
+    clearTimeout(timer);
+    timer = 0;
+    sheets.style.transform = sheets.style.transformOrigin = sheets.style.transition = '';
+  };
+  const origin = (x, y) => {
+    const frame = host.getBoundingClientRect();
+    const box = sheets.getBoundingClientRect();
+    sheets.style.transformOrigin = `${x - (box.left - frame.left)}px ${y - (box.top - frame.top)}px`;
+  };
+  // đang thu nhỏ quá cỡ vừa màn hình thì cho co thêm một chút (tối đa 15%) rồi nảy lại
+  const stretch = (ratio) => {
+    const wanted = zoom * ratio;
+    if (wanted >= smallest) return clamp(wanted) / zoom;
+    return (smallest * Math.max(0.85, 1 - (1 - wanted / smallest) * 0.4)) / zoom;
+  };
   // xem trước khi đang chụm; x, y tính từ góc trên trái của khung đọc
   const preview = (ratio, x, y) => {
-    const frame = host.getBoundingClientRect();
-    if (!sheets.style.transform) {
-      const box = sheets.getBoundingClientRect();
-      sheets.style.transformOrigin = `${x - (box.left - frame.left)}px ${y - (box.top - frame.top)}px`;
-    }
-    sheets.style.transform = `scale(${clamp(zoom * ratio) / zoom})`;
+    if (!sheets.style.transform) origin(x, y);
+    sheets.style.transform = `scale(${stretch(ratio)})`;
   };
   // Phóng quanh điểm (x, y): điểm trên trang đang ở đó phải nằm yên sau khi phóng
-  const zoomAt = (factor, x = host.clientWidth / 2, y = host.clientHeight / 2) => {
+  const apply = (factor, x, y) => {
     endPreview();
     anchored = false;
     const line = host.scrollTop + y;
@@ -191,6 +200,33 @@ function strip(host, nodes, { page, report, view = () => {} }) {
     const after = node.getBoundingClientRect();
     host.scrollLeft += after.left - frame.left + fx * after.width - x;
     host.scrollTop += after.top - frame.top + fy * after.height - y;
+  };
+  const animate = (from, to, done) => {
+    sheets.style.transform = `scale(${from})`;
+    sheets.getBoundingClientRect(); // buộc trình duyệt ghi nhận điểm bắt đầu
+    sheets.style.transition = 'transform .2s ease-out';
+    sheets.style.transform = `scale(${to})`;
+    timer = setTimeout(done, 210);
+  };
+  const zoomAt = (factor, x = host.clientWidth / 2, y = host.clientHeight / 2) => {
+    const released = stretch(factor) * zoom; // cỡ đang hiện ngay lúc thả tay
+    apply(factor, x, y);
+    resized();
+    if (released < zoom - 0.001) {
+      origin(x, y);
+      animate(released / zoom, 1, endPreview);
+    }
+  };
+  // Chạm đúp: phóng to quanh chỗ chạm, chạm đúp lần nữa thì về vừa màn hình
+  const toggleZoom = (x, y) => {
+    if (timer) return;
+    anchored = false;
+    const factor = zoom > 1.01 ? 1 / zoom : 2.2;
+    origin(x, y);
+    animate(1, factor, () => {
+      apply(factor, x, y);
+      resized();
+    });
   };
   const release = () => { anchored = false; };
   const onScroll = () => {
@@ -227,9 +263,11 @@ function strip(host, nodes, { page, report, view = () => {} }) {
       return true;
     },
     zoom: zoomAt,
+    toggleZoom,
     preview,
     endPreview,
     destroy() {
+      endPreview();
       events.forEach((type) => host.removeEventListener(type, release));
       host.removeEventListener('scroll', onScroll);
       host.replaceChildren();

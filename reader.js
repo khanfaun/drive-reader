@@ -156,13 +156,30 @@ function attach(target) {
   const screenX = (clientX) => clientX + (target.defaultView?.frameElement?.getBoundingClientRect().left ?? 0);
 
   if (target.nodeType === Node.DOCUMENT_NODE) target.addEventListener('keydown', onKey);
+  let tap = null; // lần chạm đầu đang chờ xem có chạm đúp không
   target.addEventListener('click', (e) => {
     if (e.target.closest?.('a[href]') || String((target.defaultView ?? window).getSelection())) return;
     const box = stage.getBoundingClientRect();
     const x = (screenX(e.clientX) - box.left) / box.width;
     const book = target.nodeType === Node.DOCUMENT_NODE;
     if (book && (x < 0.3 || x > 0.7)) turn(x > 0.7 ? 1 : -1);
-    else toggleBars(!$('reader').classList.contains('immersive'));
+    else if (book) toggleBars(!$('reader').classList.contains('immersive'));
+    else if (tap && e.timeStamp - tap.time < 300 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 40) {
+      clearTimeout(tap.timer);
+      tap = null;
+      engine?.toggleZoom?.(e.clientX - box.left, e.clientY - box.top);
+    } else {
+      clearTimeout(tap?.timer);
+      tap = {
+        time: e.timeStamp,
+        x: e.clientX,
+        y: e.clientY,
+        timer: setTimeout(() => {
+          tap = null;
+          if (engine) toggleBars(!$('reader').classList.contains('immersive'));
+        }, 300),
+      };
+    }
   });
   // sách chữ: chụm để đổi cỡ chữ. PDF và truyện ảnh: phóng quanh điểm giữa hai ngón
   const book = target.nodeType === Node.DOCUMENT_NODE;
