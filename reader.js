@@ -1,5 +1,6 @@
 // Trang đọc: điều khiển chung cho PDF, truyện nén và sách chữ
-import { kindOf, openComic, openBook, openPdf } from './formats.js';
+import { kindOf, openComic, openBook, openPdf, openSnapshot } from './formats.js';
+import { read } from './snapshot.js';
 
 const CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38';
 const pdfjs = await import(`${CDN}/build/pdf.min.mjs`);
@@ -54,7 +55,7 @@ async function fetchFile(source, signal, onProgress) {
 function download(source, id) {
   if (source.data) return new File([source.data], source.name);
   abort = new AbortController();
-  return fetchFile(source, abort.signal, (text) => { if (id === session) setStatus(text); });
+  return fetchFile(source, abort.signal, (text) => { if (id === session && !engine) setStatus(text); });
 }
 
 // Giữ sẵn đúng một chương kế tiếp trong bộ nhớ
@@ -81,7 +82,7 @@ export function close() {
 }
 
 // source: { name, url, headers } hoặc { name, data }
-export async function open(source, { page = 1, offset = 0, location, progress, edge } = {}) {
+export async function open(source, { id: fileId, page = 1, offset = 0, location, progress, edge } = {}) {
   close();
   const id = session;
   const kind = kindOf(source.name);
@@ -102,21 +103,47 @@ export async function open(source, { page = 1, offset = 0, location, progress, e
       if (id !== session) return;
       if (file) source = { name: source.name, data: file };
     }
-    const input = kind === 'pdf' ? await loadPdf(source, id) : await download(source, id);
+    const snapshot = kind === 'book' ? null : await read(fileId, page);
     if (id !== session) return;
-    setStatus('Đang mở...');
+    // vị trí mới nhất, để chuyển từ ảnh xem tạm sang bản đầy đủ không bị lùi lại
+    let at = { page, offset };
     // báo tiến trình sau khi engine đã sẵn sàng, tránh ghi đè trang đã lưu
     let pending = null;
     let readyEngine = false;
-    const gated = (...args) => { if (readyEngine) report(...args); else pending = args; };
-    const created = kind === 'pdf' ? await openPdf(input, $('comic'), { page, offset, report: gated })
-      : kind === 'comic' ? await openComic(input, $('comic'), { page, offset, report: gated })
-      : await openBook(input, $('book'), { page, location, report: gated, attach, dark: isDarkTheme });
+    const gated = (current, total, extra) => {
+      at = { page: current, offset: extra?.offset ?? 0 };
+      if (readyEngine) report(current, total, extra);
+      else pending = [current, total, extra];
+    };
+    const use = (created) => {
+      engine = created;
+      readyEngine = true;
+      if (pending) report(...pending);
+      pending = null;
+      setStatus('');
+    };
+
+    if (kind === 'pdf') {
+      const loading = loadPdf(source, id);
+      const created = await openPdf(loading, $('comic'), { page, offset, report: gated, id: fileId, snapshot });
+      if (id !== session) return created.destroy();
+      use(created);
+      await loading;
+      return;
+    }
+    if (snapshot && kind === 'comic') use(openSnapshot($('comic'), snapshot, { ...at, report: gated }));
+    const file = await download(source, id);
+    if (id !== session) return;
+    if (!engine) setStatus('Đang mở...');
+    const options = { ...at, report: gated, id: fileId };
+    engine?.destroy();
+    engine = null;
+    readyEngine = false;
+    const created = kind === 'comic'
+      ? await openComic(file, $('comic'), options)
+      : await openBook(file, $('book'), { page, location, report: gated, attach, dark: isDarkTheme });
     if (id !== session) return created.destroy();
-    engine = created;
-    readyEngine = true;
-    if (pending) report(...pending);
-    setStatus('');
+    use(created);
   } catch (error) {
     if (id !== session) return;
     const hint = {

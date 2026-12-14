@@ -159,21 +159,15 @@ async function renderReader(parent, fileId, mine) {
   $('toList').href = single ? '#/' : `#/f/${parent}`;
   $('chapters').replaceChildren();
   updateNav();
-  try {
-    if (!single) {
-      const { pdfs } = await drive.list(parent);
-      if (mine !== token) return;
-      setChapters(pdfs, fileId);
-    }
-  } catch (error) {
-    if (mine !== token) return;
-    $('status').textContent = errorText(error);
-    return;
-  }
-
+  // danh sách chương tải song song, không bắt trang đọc phải chờ
+  const listing = single ? null : drive.list(parent).then(({ pdfs }) => {
+    if (mine === token) setChapters(pdfs, fileId);
+  });
+  listing?.catch((error) => {
+    if (mine === token) $('status').textContent = errorText(error);
+  });
   checkedAt = 0;
   checking = null;
-  checkNewChapters(fileId, mine);
 
   const chapter = title(meta[fileId]?.name ?? 'Truyện');
   const series = single ? chapter : nameOf(parent);
@@ -189,7 +183,8 @@ async function renderReader(parent, fileId, mine) {
   // đã đọc hết chương thì mở lại từ đầu
   const finished = saved && (saved.end ?? saved.page >= saved.pages);
   const resume = finished ? null : saved;
-  await reader.open(source, {
+  const opening = reader.open(source, {
+    id: isLocal ? null : fileId,
     page: resume?.page ?? 1,
     offset: resume?.offset ?? 0,
     location: resume?.cfi,
@@ -206,7 +201,10 @@ async function renderReader(parent, fileId, mine) {
       if (mine === token) goChapter(step);
     },
   });
+  await listing?.catch(() => {});
   if (mine !== token) return;
+  checkNewChapters(fileId, mine);
+  await opening;
   await checking;
   if (mine === token) preloadNext();
 }

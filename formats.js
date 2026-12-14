@@ -1,3 +1,4 @@
+import { around, writer } from './snapshot.js';
 // Truyện nén (CBZ/CBR/CB7/CBT/ZIP/RAR/7z) và sách chữ (EPUB/MOBI/AZW3/FB2)
 const ARCHIVE = 'https://cdn.jsdelivr.net/npm/libarchive.js@2.0.2/dist';
 const FOLIATE = 'https://cdn.jsdelivr.net/gh/johnfactotum/foliate-js@78914aef4466eb960965702401634c2cb348e9b1';
@@ -11,7 +12,7 @@ export function kindOf(name) {
 
 const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
 
-export async function openComic(file, host, { page, offset, report }) {
+export async function openComic(file, host, { page, offset, report, id }) {
   const { Archive } = await import(`${ARCHIVE}/libarchive.js`);
   Archive.init({
     // Worker khác domain phải bọc qua blob
@@ -33,7 +34,32 @@ export async function openComic(file, host, { page, offset, report }) {
 
   const urls = images.map(({ file: f }) => URL.createObjectURL(f));
   const nodes = urls.map((src, i) => Object.assign(document.createElement('img'), { src, alt: `Trang ${i + 1}`, loading: 'lazy' }));
-  const list = strip(host, nodes, { page, offset, report });
+  const saver = await writer(id);
+  let current = page;
+  const snap = later(async () => {
+    if (!saver) return;
+    try {
+      await saver.prune(current);
+      for (const number of around(current, nodes.length)) {
+        if (!saver.have.has(number)) await saver.put(number, images[number - 1].file);
+      }
+      await saver.info({
+        total: nodes.length,
+        ratios: nodes.map((node) => (node.naturalWidth ? `${node.naturalWidth} / ${node.naturalHeight}` : '2 / 3')),
+      });
+    } catch (error) {
+      console.warn(error);
+    }
+  });
+  const list = strip(host, nodes, {
+    page,
+    offset,
+    report,
+    view(n) {
+      current = n;
+      snap.run();
+    },
+  });
   for (const node of nodes) node.addEventListener('load', () => {
     node.classList.add('loaded');
     list.settle();
@@ -41,21 +67,49 @@ export async function openComic(file, host, { page, offset, report }) {
   return {
     ...list,
     destroy() {
+      snap.stop();
       list.destroy();
       urls.forEach(URL.revokeObjectURL);
     },
   };
 }
 
+function sheet(ratio, number, url) {
+  const node = Object.assign(document.createElement('div'), { className: 'sheet' });
+  node.style.aspectRatio = ratio;
+  node.setAttribute('aria-label', `Trang ${number}`);
+  if (url) node.append(Object.assign(new Image(), { src: url, alt: '' }));
+  return node;
+}
+
+// Chỉ lưu khi người đọc dừng lại một lúc, để không làm khựng lúc đang lướt
+function later(task) {
+  let timer = 0;
+  return {
+    run: () => { clearTimeout(timer); timer = setTimeout(task, 800); },
+    stop: () => clearTimeout(timer),
+  };
+}
+
+// Xem tạm bằng ảnh đã lưu trong khi file đang tải
+export function openSnapshot(host, snapshot, { page, offset, report }) {
+  const nodes = Array.from({ length: snapshot.total }, (_, i) => sheet(snapshot.ratios[i] ?? snapshot.ratios[page - 1], i + 1, snapshot.urls.get(i + 1)));
+  return strip(host, nodes, { page, offset, report });
+}
+
 // PDF: mỗi trang là một canvas vừa đúng bề ngang màn hình, cuộn hoàn toàn bằng trình duyệt
-export async function openPdf(doc, host, { page, offset, report }) {
-  const first = (await doc.getPage(1)).getViewport({ scale: 1 });
-  const nodes = Array.from({ length: doc.numPages }, (_, i) => {
-    const node = Object.assign(document.createElement('div'), { className: 'sheet' });
-    node.style.aspectRatio = `${first.width} / ${first.height}`;
-    node.setAttribute('aria-label', `Trang ${i + 1}`);
-    return node;
-  });
+export async function openPdf(loading, host, { page, offset, report, id, snapshot }) {
+  // có ảnh đã lưu thì dựng trang ngay, file PDF tải sau
+  let doc = null;
+  let nodes;
+  if (snapshot) {
+    nodes = Array.from({ length: snapshot.total }, (_, i) => sheet(snapshot.ratios[i] ?? snapshot.ratios[page - 1], i + 1, snapshot.urls.get(i + 1)));
+  } else {
+    doc = await loading;
+    const first = (await doc.getPage(1)).getViewport({ scale: 1 });
+    nodes = Array.from({ length: doc.numPages }, (_, i) => sheet(`${first.width} / ${first.height}`, i + 1));
+  }
+  const saver = await writer(id);
   let current = 1;
   let busy = false;
   let closed = false;
@@ -88,10 +142,13 @@ export async function openPdf(doc, host, { page, offset, report }) {
 
   // Vẽ lần lượt: trang đang xem, rồi vài trang sau (vẽ sẵn) và một trang trước
   async function pump() {
-    if (busy || closed) return;
+    if (busy || closed || !doc) return;
     const wanted = [0, 1, 2, 3, -1].map((d) => current - 1 + d).filter((i) => nodes[i]);
     const next = wanted.find((i) => !failed.has(i) && Number(nodes[i].dataset.width ?? 0) !== targetWidth(nodes[i]));
-    if (next === undefined) return;
+    if (next === undefined) {
+      if (saver && around(current, nodes.length).some((n) => !saver.have.has(n))) snap.run();
+      return;
+    }
     busy = true;
     try {
       await draw(next);
@@ -102,6 +159,40 @@ export async function openPdf(doc, host, { page, offset, report }) {
     busy = false;
     pump();
   }
+
+  const jpeg = (canvas) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  // Lưu ảnh các trang quanh chỗ đang đọc: phía dưới trước, rồi ngược lên
+  const snap = later(async () => {
+    if (!saver || busy || closed || !doc) return;
+    const at = current;
+    busy = true;
+    try {
+      await saver.prune(at);
+      for (const number of around(at, nodes.length)) {
+        if (closed || current !== at) break;
+        if (saver.have.has(number)) continue;
+        let canvas = nodes[number - 1].querySelector('canvas');
+        const temporary = !canvas;
+        if (temporary) {
+          const pdfPage = await doc.getPage(number);
+          const base = pdfPage.getViewport({ scale: 1 });
+          const viewport = pdfPage.getViewport({ scale: Math.min(1200, targetWidth(nodes[0])) / base.width });
+          nodes[number - 1].style.aspectRatio = `${base.width} / ${base.height}`;
+          list.settle();
+          canvas = Object.assign(document.createElement('canvas'), { width: Math.floor(viewport.width), height: Math.floor(viewport.height) });
+          await pdfPage.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        }
+        const blob = await jpeg(canvas);
+        if (temporary) canvas.width = 0;
+        if (blob) await saver.put(number, blob);
+        await saver.info({ total: nodes.length, ratios: nodes.map((node) => node.style.aspectRatio) });
+      }
+    } catch (error) {
+      if (!closed) console.warn(error);
+    }
+    busy = false;
+    pump();
+  });
 
   // trả bộ nhớ của các trang đã đi xa
   function release() {
@@ -125,12 +216,20 @@ export async function openPdf(doc, host, { page, offset, report }) {
       pump();
     },
   });
+  if (!doc) {
+    loading.then((ready) => {
+      if (closed) return ready.destroy();
+      doc = ready;
+      pump();
+    }).catch(() => {}); // lỗi tải được báo ở trang đọc
+  }
   return {
     ...list,
     destroy() {
       closed = true;
+      snap.stop();
       list.destroy();
-      doc.destroy();
+      doc?.destroy();
     },
   };
 }
